@@ -1,0 +1,621 @@
+/// Zero-allocation streaming lexer for Valve Data Format (VDF / KeyValues v1 Text).
+///
+/// `VdfTokenIter` and `VdfSpan` are `@derive(Copy)` over borrowed `[u8]` input and
+/// perform zero heap allocations. Supports quoted and unquoted strings, escape
+/// sequences (`\"`, `\\`, `\n`, `\r`, `\t`), literal/raw backslash mode, `//` line
+/// comments, `#base` / `#include` directives, Source engine `[...]` conditionals,
+/// UTF-8 BOM, and trailing NUL bytes.
+namespace vdf_keyvalues
+
+priv const CH_NUL: u8 = 0u8
+priv const CH_TAB: u8 = 9u8
+priv const CH_LF: u8 = 10u8
+priv const CH_CR: u8 = 13u8
+priv const CH_SPACE: u8 = 32u8
+priv const CH_QUOTE: u8 = 34u8
+priv const CH_HASH: u8 = 35u8
+priv const CH_SLASH: u8 = 47u8
+priv const CH_LBRACKET: u8 = 91u8
+priv const CH_BACKSLASH: u8 = 92u8
+priv const CH_RBRACKET: u8 = 93u8
+priv const CH_LBRACE: u8 = 123u8
+priv const CH_RBRACE: u8 = 125u8
+
+/// Configuration flags controlling VDF text lexing and parsing behavior.
+@derive(Copy, Eq)
+pub struct VdfOptions {
+    /// Interpret `\"`, `\\`, `\n`, `\r`, `\t` inside quoted strings (default `true`).
+    /// When `false`, backslashes are literal (matches `keyvalues-parser`'s `literal_special_chars(true)`).
+    pub escape_sequences: bool
+    /// Recognize Source engine conditional tokens like `[$WIN32]` and `[!$OSX && $WINDOWS]` (default `true`).
+    pub allow_conditionals: bool
+    /// Recognize `#base` and `#include` directives (default `true`).
+    pub allow_includes: bool
+    /// Allow a trailing `0x00` NUL byte after the root pair (default `true`, matching Steam VDFs & `keyvalues-parser`).
+    pub allow_trailing_nul: bool
+    /// Skip an optional UTF-8 BOM (`0xEF 0xBB 0xBF`) at offset 0 (default `true`).
+    pub allow_utf8_bom: bool
+    /// Allow multiple root entries in a single document (default `false`, matching `keyvalues-parser`).
+    pub allow_multi_root: bool
+    /// Maximum allowed object nesting depth (default `MAX_DEPTH = 64`).
+    pub max_depth: u64
+}
+
+/// Default VDF parsing options: escape sequences enabled, conditionals & includes enabled,
+/// UTF-8 BOM and trailing NUL tolerated, single root, `max_depth = 64`.
+pub fn VdfOptions.default() -> VdfOptions {
+    VdfOptions {
+        escape_sequences: true,
+        allow_conditionals: true,
+        allow_includes: true,
+        allow_trailing_nul: true,
+        allow_utf8_bom: true,
+        allow_multi_root: false,
+        max_depth: MAX_DEPTH,
+    }
+}
+
+/// Raw-string VDF preset (`escape_sequences = false`, matching `literal_special_chars(true)`).
+pub fn VdfOptions.raw() -> VdfOptions {
+    VdfOptions {
+        escape_sequences: false,
+        allow_conditionals: true,
+        allow_includes: true,
+        allow_trailing_nul: true,
+        allow_utf8_bom: true,
+        allow_multi_root: false,
+        max_depth: MAX_DEPTH,
+    }
+}
+
+/// Strict `keyvalues-parser 0.2.4` parity preset (escaped strings, `#base`, no conditionals, single root).
+pub fn VdfOptions.strict_vdf_rs() -> VdfOptions {
+    VdfOptions {
+        escape_sequences: true,
+        allow_conditionals: false,
+        allow_includes: true,
+        allow_trailing_nul: true,
+        allow_utf8_bom: false,
+        allow_multi_root: false,
+        max_depth: MAX_DEPTH,
+    }
+}
+
+/// Zero-copy slice reference to a string, key, directive path, or conditional expression
+/// inside the input VDF byte buffer.
+@derive(Copy)
+pub struct VdfSpan {
+    /// Raw bytes in the input buffer (excluding surrounding `"` for quoted strings and `[` `]` for conditionals).
+    pub raw: [u8]
+    /// Starting byte offset of this token in the source buffer.
+    pub offset: u64
+    /// `true` if the token was enclosed in double quotes `"..."`.
+    pub quoted: bool
+    /// `true` if this quoted span contains at least one backslash escape that must be decoded.
+    pub has_escape: bool
+}
+
+/// Returns `true` if the raw span is empty.
+@inline(always)
+pub fn VdfSpan.is_empty(s: VdfSpan) -> bool {
+    s.raw.len() == 0u64
+}
+
+/// Returns the byte length of the raw slice before unescaping.
+@inline(always)
+pub fn VdfSpan.raw_len(s: VdfSpan) -> u64 {
+    s.raw.len()
+}
+
+/// Returns `true` if this span requires escape decoding to obtain its logical text.
+@inline(always)
+pub fn VdfSpan.needs_unescape(s: VdfSpan) -> bool {
+    s.quoted && s.has_escape
+}
+
+/// Compute the exact decoded byte length of this span with zero allocations.
+pub fn VdfSpan.decoded_len(s: VdfSpan) -> u64 fails { VdfError } {
+    if !s.needs_unescape() {
+        return s.raw.len()
+    }
+    unescape_len(s.raw)?
+}
+
+/// Decode this span into caller-supplied `out`, returning the number of bytes written.
+/// Performs zero heap allocations.
+pub fn VdfSpan.decode_into(s: VdfSpan, mut out: [u8]) -> u64 fails { VdfError } {
+    if !s.needs_unescape() {
+        let n: u64 = s.raw.len()
+        if n > out.len() {
+            fail .BufferTooSmall { needed: n, capacity: out.len() }
+        }
+        let i: u64 = 0u64
+        while i < n {
+            out[i] = s.raw[i]
+            i += 1u64
+        }
+        return n
+    }
+    unescape_into(s.raw, mut out)?
+}
+
+/// Convert this span into an owned UTF-8 `str`, unescaping if needed.
+pub fn VdfSpan.to_str(s: VdfSpan) -> str fails { VdfError } {
+    if !s.needs_unescape() {
+        return std.text.from_utf8_slice(s.raw) catch {
+            std.Malformed { at } => fail .InvalidUtf8 { offset: s.offset + at },
+        }
+    }
+    unescape_to_str(s.raw, s.offset)?
+}
+
+/// Zero-allocation exact equality between the decoded bytes of `s` and `target`.
+pub fn VdfSpan.eq_bytes(s: VdfSpan, target: [u8]) -> bool {
+    if !s.needs_unescape() {
+        return slice_eq(s.raw, target)
+    }
+    let n: u64 = s.raw.len()
+    let tn: u64 = target.len()
+    let i: u64 = 0u64
+    let ti: u64 = 0u64
+    while i < n {
+        if ti >= tn {
+            return false
+        }
+        let b: u8 = s.raw[i]
+        let decoded: u8 = if b == CH_BACKSLASH {
+            if i + 1u64 >= n {
+                return false
+            }
+            let .Some(ch) = decode_escape_opt(s.raw[i + 1u64]) else { return false }
+            i += 2u64
+            ch
+        } else {
+            i += 1u64
+            b
+        }
+        if decoded != target[ti] {
+            return false
+        }
+        ti += 1u64
+    }
+    ti == tn
+}
+
+/// Zero-allocation ASCII case-insensitive equality between the decoded bytes of `s` and `target`.
+pub fn VdfSpan.eq_ascii_ci(s: VdfSpan, target: [u8]) -> bool {
+    if !s.needs_unescape() {
+        return slice_eq_ascii_ci(s.raw, target)
+    }
+    let n: u64 = s.raw.len()
+    let tn: u64 = target.len()
+    let i: u64 = 0u64
+    let ti: u64 = 0u64
+    while i < n {
+        if ti >= tn {
+            return false
+        }
+        let b: u8 = s.raw[i]
+        let decoded: u8 = if b == CH_BACKSLASH {
+            if i + 1u64 >= n {
+                return false
+            }
+            let .Some(ch) = decode_escape_opt(s.raw[i + 1u64]) else { return false }
+            i += 2u64
+            ch
+        } else {
+            i += 1u64
+            b
+        }
+        if ascii_lower(decoded) != ascii_lower(target[ti]) {
+            return false
+        }
+        ti += 1u64
+    }
+    ti == tn
+}
+
+/// Token classification emitted by [[VdfTokenIter]].
+@derive(Copy, Eq, Show)
+pub enum VdfTokenKind {
+    String
+    OpenBrace
+    CloseBrace
+    DirectiveBase
+    DirectiveInclude
+    Conditional
+}
+
+/// One lexed VDF text token carrying its kind and zero-copy [[VdfSpan]].
+@derive(Copy)
+pub struct VdfToken {
+    pub kind: VdfTokenKind
+    pub span: VdfSpan
+}
+
+/// Zero-allocation streaming lexer over a VDF text byte slice `[u8]`.
+@derive(Copy)
+pub struct VdfTokenIter {
+    priv data: [u8]
+    priv pos: u64
+    priv opts: VdfOptions
+    priv expect_raw_path: bool
+}
+
+@inline(always)
+priv fn is_ws(b: u8) -> bool {
+    b == CH_SPACE || b == CH_TAB || b == CH_CR || b == CH_LF
+}
+
+@inline(always)
+priv fn is_unquoted_delim(b: u8, allow_cond: bool) -> bool {
+    is_ws(b)
+        || b == CH_QUOTE
+        || b == CH_LBRACE
+        || b == CH_RBRACE
+        || b == CH_NUL
+        || (allow_cond && (b == CH_LBRACKET || b == CH_RBRACKET))
+}
+
+/// Create a new lexer with [[VdfOptions.default()]].
+pub fn VdfTokenIter.new(data: [u8]) -> VdfTokenIter from { data } {
+    VdfTokenIter.with_options(data, VdfOptions.default())
+}
+
+/// Create a new lexer with custom [[VdfOptions]].
+pub fn VdfTokenIter.with_options(data: [u8], opts: VdfOptions) -> VdfTokenIter from { data } {
+    let start: u64 = if opts.allow_utf8_bom
+        && data.len() >= 3u64
+        && data[0u64] == 0xEFu8
+        && data[1u64] == 0xBBu8
+        && data[2u64] == 0xBFu8
+    {
+        3u64
+    } else {
+        0u64
+    }
+    VdfTokenIter {
+        data: data,
+        pos: start,
+        opts: opts,
+        expect_raw_path: false,
+    }
+}
+
+/// Current byte offset within the input slice.
+@inline(always)
+pub fn VdfTokenIter.pos(it: VdfTokenIter) -> u64 {
+    it.pos
+}
+
+/// Remaining unread bytes in the input slice.
+@inline(always)
+pub fn VdfTokenIter.remaining(it: VdfTokenIter) -> u64 {
+    it.data.len() - it.pos
+}
+
+/// Returns the lexer's active options.
+@inline(always)
+pub fn VdfTokenIter.options(it: VdfTokenIter) -> VdfOptions {
+    it.opts
+}
+
+priv fn skip_ws_and_comments_at(data: [u8], pos0: u64) -> u64 {
+    let n: u64 = data.len()
+    let pos: u64 = pos0
+    loop {
+        while pos < n && is_ws(data[pos]) {
+            pos += 1u64
+        }
+        if pos + 1u64 < n && data[pos] == CH_SLASH && data[pos + 1u64] == CH_SLASH {
+            pos += 2u64
+            while pos < n && data[pos] != CH_LF {
+                pos += 1u64
+            }
+        } else {
+            break
+        }
+    }
+    pos
+}
+
+/// Advance past ASCII whitespace (` `, `\t`, `\r`, `\n`) and `//` line comments.
+pub fn VdfTokenIter.skip_ws_and_comments(mut it: VdfTokenIter) {
+    it.pos = skip_ws_and_comments_at(it.data, it.pos)
+}
+
+/// Peek the next byte after skipping whitespace and comments, or `.None` at EOF.
+pub fn VdfTokenIter.peek_byte(it: VdfTokenIter) -> Option<u8> {
+    let p: u64 = skip_ws_and_comments_at(it.data, it.pos)
+    if p < it.data.len() {
+        .Some(it.data[p])
+    } else {
+        .None
+    }
+}
+
+priv fn consume_trailing_at(data: [u8], pos0: u64, opts: VdfOptions) -> (u64, bool) {
+    let p: u64 = skip_ws_and_comments_at(data, pos0)
+    if opts.allow_trailing_nul && p < data.len() && data[p] == CH_NUL {
+        p = skip_ws_and_comments_at(data, p + 1u64)
+    }
+    (p, p >= data.len())
+}
+
+/// Consume a single trailing `0x00` NUL byte (if present) and any surrounding whitespace/comments.
+/// Returns `true` if the cursor is now at EOF, or `false` if trailing bytes remain.
+pub fn VdfTokenIter.consume_trailing_and_check_eof(mut it: VdfTokenIter) -> bool {
+    let res: (u64, bool) = consume_trailing_at(it.data, it.pos, it.opts)
+    it.pos = res.0
+    res.1
+}
+
+priv fn scan_quoted_at(data: [u8], mut pos: u64, allow_escapes: bool) -> VdfSpan fails { VdfError } {
+    let start_tok: u64 = pos
+    let n: u64 = data.len()
+    pos += 1u64
+    let inner_start: u64 = pos
+    let has_esc: bool = false
+
+    if allow_escapes {
+        while pos < n {
+            let b: u8 = data[pos]
+            if b == CH_QUOTE {
+                let raw: [u8] = data[inner_start..pos]
+                pos += 1u64
+                return VdfSpan {
+                    raw: raw,
+                    offset: start_tok,
+                    quoted: true,
+                    has_escape: has_esc,
+                }
+            }
+            if b == CH_BACKSLASH {
+                if pos + 1u64 >= n {
+                    fail .UnterminatedString { offset: start_tok }
+                }
+                let _ = decode_escape_byte(data[pos + 1u64], pos + 1u64)?
+                has_esc = true
+                pos += 2u64
+            } else {
+                pos += 1u64
+            }
+        }
+        fail .UnterminatedString { offset: start_tok }
+    } else {
+        while pos < n {
+            if data[pos] == CH_QUOTE {
+                let raw: [u8] = data[inner_start..pos]
+                pos += 1u64
+                return VdfSpan {
+                    raw: raw,
+                    offset: start_tok,
+                    quoted: true,
+                    has_escape: false,
+                }
+            }
+            pos += 1u64
+        }
+        fail .UnterminatedString { offset: start_tok }
+    }
+}
+
+priv fn scan_unquoted_at(data: [u8], mut pos: u64, allow_cond: bool) -> VdfSpan {
+    let start: u64 = pos
+    let n: u64 = data.len()
+    while pos < n {
+        let b: u8 = data[pos]
+        if is_unquoted_delim(b, allow_cond) {
+            break
+        }
+        if b == CH_SLASH && pos + 1u64 < n && data[pos + 1u64] == CH_SLASH {
+            break
+        }
+        pos += 1u64
+    }
+    VdfSpan {
+        raw: data[start..pos],
+        offset: start,
+        quoted: false,
+        has_escape: false,
+    }
+}
+
+/// Read the path argument of a `#base` or `#include` directive.
+/// Quoted directive paths are always treated as raw strings (backslashes are path separators),
+/// matching Valve KeyValues and `keyvalues-parser`.
+pub fn VdfTokenIter.next_directive_path(mut it: VdfTokenIter) -> VdfSpan from { it } fails { VdfError } {
+    let p: u64 = skip_ws_and_comments_at(it.data, it.pos)
+    let n: u64 = it.data.len()
+    if p >= n {
+        it.pos = p
+        fail .InvalidDirective { offset: p }
+    }
+    let b: u8 = it.data[p]
+    if b == CH_QUOTE {
+        let sp: VdfSpan = scan_quoted_at(it.data, mut p, false)?
+        it.pos = p
+        return sp
+    }
+    if is_unquoted_delim(b, it.opts.allow_conditionals) {
+        it.pos = p
+        fail .InvalidDirective { offset: p }
+    }
+    let sp: VdfSpan = scan_unquoted_at(it.data, mut p, it.opts.allow_conditionals)
+    it.pos = p
+    sp
+}
+
+priv fn lex_next_at(data: [u8], mut pos: u64, opts: VdfOptions) -> Option<VdfToken> fails { VdfError } {
+    pos = skip_ws_and_comments_at(data, pos)
+    let n: u64 = data.len()
+    if pos >= n {
+        return .None
+    }
+
+    let start: u64 = pos
+    let b: u8 = data[start]
+
+    if b == CH_NUL {
+        if opts.allow_trailing_nul {
+            let res: (u64, bool) = consume_trailing_at(data, start, opts)
+            if res.1 {
+                pos = res.0
+                return .None
+            }
+        }
+        fail .UnexpectedToken { offset: start, byte: CH_NUL }
+    }
+
+    if b == CH_LBRACE {
+        pos = start + 1u64
+        return .Some(VdfToken {
+            kind: .OpenBrace,
+            span: VdfSpan {
+                raw: data[start..(start + 1u64)],
+                offset: start,
+                quoted: false,
+                has_escape: false,
+            },
+        })
+    }
+
+    if b == CH_RBRACE {
+        pos = start + 1u64
+        return .Some(VdfToken {
+            kind: .CloseBrace,
+            span: VdfSpan {
+                raw: data[start..(start + 1u64)],
+                offset: start,
+                quoted: false,
+                has_escape: false,
+            },
+        })
+    }
+
+    if b == CH_QUOTE {
+        let sp: VdfSpan = scan_quoted_at(data, mut pos, opts.escape_sequences)?
+        return .Some(VdfToken { kind: .String, span: sp })
+    }
+
+    if opts.allow_conditionals && b == CH_LBRACKET {
+        pos = start + 1u64
+        let inner_start: u64 = pos
+        while pos < n {
+            let c: u8 = data[pos]
+            if c == CH_RBRACKET {
+                let raw: [u8] = data[inner_start..pos]
+                if raw.len() == 0u64 {
+                    fail .InvalidConditional { offset: start }
+                }
+                pos += 1u64
+                return .Some(VdfToken {
+                    kind: .Conditional,
+                    span: VdfSpan {
+                        raw: raw,
+                        offset: start,
+                        quoted: false,
+                        has_escape: false,
+                    },
+                })
+            }
+            if c == CH_LF || c == CH_CR || c == CH_LBRACKET {
+                fail .InvalidConditional { offset: start }
+            }
+            pos += 1u64
+        }
+        fail .InvalidConditional { offset: start }
+    }
+
+    if opts.allow_conditionals && b == CH_RBRACKET {
+        fail .InvalidConditional { offset: start }
+    }
+
+    // Directives: `#base` and `#include`
+    if opts.allow_includes && b == CH_HASH {
+        if start + 5u64 <= n && slice_eq(data[start..(start + 5u64)], b"#base") {
+            let at_boundary: bool = start + 5u64 == n
+                || is_ws(data[start + 5u64])
+                || data[start + 5u64] == CH_QUOTE
+                || data[start + 5u64] == CH_LBRACE
+                || data[start + 5u64] == CH_RBRACE
+            if at_boundary {
+                pos = start + 5u64
+                return .Some(VdfToken {
+                    kind: .DirectiveBase,
+                    span: VdfSpan {
+                        raw: data[start..(start + 5u64)],
+                        offset: start,
+                        quoted: false,
+                        has_escape: false,
+                    },
+                })
+            }
+        }
+        if start + 8u64 <= n && slice_eq(data[start..(start + 8u64)], b"#include") {
+            let at_boundary: bool = start + 8u64 == n
+                || is_ws(data[start + 8u64])
+                || data[start + 8u64] == CH_QUOTE
+                || data[start + 8u64] == CH_LBRACE
+                || data[start + 8u64] == CH_RBRACE
+            if at_boundary {
+                pos = start + 8u64
+                return .Some(VdfToken {
+                    kind: .DirectiveInclude,
+                    span: VdfSpan {
+                        raw: data[start..(start + 8u64)],
+                        offset: start,
+                        quoted: false,
+                        has_escape: false,
+                    },
+                })
+            }
+        }
+    }
+
+    let sp: VdfSpan = scan_unquoted_at(data, mut pos, opts.allow_conditionals)
+    if sp.raw.len() == 0u64 {
+        fail .UnexpectedToken { offset: start, byte: b }
+    }
+    .Some(VdfToken { kind: .String, span: sp })
+}
+
+/// Lex the next [[VdfToken]], returning `.None` at EOF (including an optional trailing NUL
+/// if nothing else follows it).
+pub fn VdfTokenIter.next(mut it: VdfTokenIter) -> Option<VdfToken> from { it } fails { VdfError } {
+    let p: u64 = it.pos
+    let opts: VdfOptions = it.opts
+    if it.expect_raw_path {
+        opts.escape_sequences = false
+    }
+    let tok: Option<VdfToken> = lex_next_at(it.data, mut p, opts)?
+    it.pos = p
+    it.expect_raw_path = match tok {
+        .Some(t) => t.kind == .DirectiveBase || t.kind == .DirectiveInclude,
+        .None => false,
+    }
+    tok
+}
+
+/// Peek only the [[VdfTokenKind]] of the next token without borrowing a span or advancing the cursor.
+pub fn VdfTokenIter.peek_kind(it: VdfTokenIter) -> Option<VdfTokenKind> fails { VdfError } {
+    let p: u64 = it.pos
+    let opts: VdfOptions = it.opts
+    if it.expect_raw_path {
+        opts.escape_sequences = false
+    }
+    match lex_next_at(it.data, mut p, opts)? {
+        .Some(t) => .Some(t.kind),
+        .None => .None,
+    }
+}
+
+/// Peek the next [[VdfToken]] without advancing the lexer cursor.
+pub fn VdfTokenIter.peek(it: VdfTokenIter) -> Option<VdfToken> from { it } fails { VdfError } {
+    let p: u64 = it.pos
+    let opts: VdfOptions = it.opts
+    if it.expect_raw_path {
+        opts.escape_sequences = false
+    }
+    lex_next_at(it.data, mut p, opts)?
+}

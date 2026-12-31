@@ -1,0 +1,159 @@
+# vdf_keyvalues
+
+Pure Blood (`v0.0.26`) codec for **Valve Data Format (VDF / KeyValues v1 Text)** and **Steam Binary VDF** (`appinfo.vdf`, `shortcuts.vdf`, `packageinfo.vdf`).
+
+- **`caps: []`**, **`0 unsafe`**, **`0 extern service`**, **zero external dependencies**, **zero I/O**.
+- Compatible with **Native LLVM**, **Blood BIR VM**, and freestanding **`wasm32-unknown-unknown`** (`0` host imports).
+- **Zero-allocation streaming parsers** (`VdfTokenIter`, `VdfEventIter`, `BinaryVdfIter`) proven with `@budget(max_heap_allocs: 0)`.
+- **Order- and duplicate-preserving AST** (`VdfDoc`, `VdfObj`, `VdfValue`) with ASCII case-insensitive lookups (`get_ci`, `get_all_ci`, `get_path_ci_view`) and Source Engine conditional evaluation (`[$WIN32]`, `[!$OSX && $WINDOWS]`).
+- **Canonical Text & Binary Writers** (`VdfWriter`, `to_vdf_string`, `BinaryVdfWriter`) whose text output is 100% readable by Rust `keyvalues-parser 0.2.4`.
+
+## Installation
+
+Add `vdf_keyvalues` to your `package.blood`:
+
+```blood
+Package {
+    name: "my_app"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "vdf_keyvalues", caps: [] }
+    ]
+}
+```
+
+## Quick Start
+
+### 1. High-Level AST (`VdfDoc`) with Case-Insensitive & Duplicate Lookups
+
+```blood
+let text: str = """
+#base "common\\defaults.vdf"
+"GameInfo"
+{
+    "game"      "Half-Life 2"
+    "SearchPaths"
+    {
+        "game"  "|gameinfo_path|."
+        "game"  "hl2"
+        "game"  "bin/win64" [!$$OSX && $$WINDOWS]
+    }
+}
+"""
+
+// Parse unfiltered AST (preserves order, duplicates, directives, and conditionals)
+let doc: vdf_keyvalues.VdfDoc = vdf_keyvalues.parse_str(text)?
+let .Some(sp_val) = doc.get_path_ci_view(["searchpaths"]) else { return }
+let .Some(sp) = sp_val.as_obj_view() else { return }
+assert sp.count_key_ci("GAME") == 3u64
+
+// Or parse with Source conditional filtering
+let win: vdf_keyvalues.VdfDoc = vdf_keyvalues.VdfDoc.parse_filtered(
+    text,
+    vdf_keyvalues.VdfOptions.default(),
+    ["WINDOWS", "WIN32"],
+)?
+
+// Canonical VDF text serialization (100% compatible with keyvalues-parser 0.2.4)
+let rendered: str = vdf_keyvalues.to_vdf_string(doc)?
+```
+
+### 2. Zero-Allocation Streaming Event Cursor (`VdfEventIter`)
+
+```blood
+@budget(max_heap_allocs: 0)
+priv fn scan_vdf_zero_alloc(bytes: [u8]) -> u64 fails { vdf_keyvalues.VdfError } {
+    let it: vdf_keyvalues.VdfEventIter = vdf_keyvalues.VdfEventIter.new(bytes)
+    let scratch: [u8; 512] = [0u8; 512]
+    let pairs: u64 = 0u64
+
+    loop {
+        let .Some(ev) = it.next()? else { break }
+        match ev {
+            .Directive { .. } => {},
+            .BeginObj { key, .. } => {
+                let _ = key.decode_into(mut scratch)?
+            },
+            .StrPair { key, value, .. } => {
+                let _ = key.decode_into(mut scratch)?
+                let _ = value.decode_into(mut scratch)?
+                pairs += 1u64
+            },
+            .EndObj { .. } => {},
+        }
+    }
+    pairs
+}
+```
+
+### 3. Steam Binary VDF (`BinaryVdfWriter` & Zero-Alloc `BinaryVdfIter`)
+
+```blood
+let w: vdf_keyvalues.BinaryVdfWriter = vdf_keyvalues.BinaryVdfWriter.new()
+w.begin_map(b"shortcuts")?
+w.begin_map(b"0")?
+w.write_int32(b"appid", 730i32)?
+w.write_str(b"AppName", b"Counter-Strike 2")?
+w.write_uint64(b"SizeOnDisk", 39214811234u64)?
+w.write_color(b"Tint", vdf_keyvalues.BinaryColor { r: 255u8, g: 180u8, b: 0u8, a: 255u8 })?
+w.end_map()?
+w.end_map()?
+w.write_trailing_end()?
+let bin: Vec<u8> = w.finish()?
+
+let it: vdf_keyvalues.BinaryVdfIter = vdf_keyvalues.BinaryVdfIter.new(bin.view_of())
+loop {
+    let .Some(ev) = it.next()? else { break }
+    // Handle BeginMap, Str, Int32, Float32, Pointer, WideString, Color, Uint64, EndMap
+}
+```
+
+## Architecture
+
+| Module | Role | Heap Allocations |
+|---|---|---|
+| `error.blood` | `VdfError`, `MAX_DEPTH = 64`, ASCII CI helpers, stack unescaping, `eval_conditional` | 0 (except `unescape_to_str`) |
+| `lexer.blood` | `@derive(Copy)` `VdfTokenIter`, `VdfToken`, `VdfSpan`, `VdfOptions` | 0 |
+| `stream.blood` | `@derive(Copy)` `VdfEventIter`, `VdfEvent` (`Directive`, `BeginObj`, `StrPair`, `EndObj`) | 0 |
+| `ast.blood` | `VdfDoc`, `VdfObj`, `VdfValue`, `VdfEntry`, iterative parser, CI & multi-value queries | AST nodes only |
+| `binary.blood` | `@derive(Copy)` `BinaryVdfIter` (`0x00`..`0x08`), UTF-16LE helpers, `BinaryVdfWriter` | 0 on read |
+| `writer.blood` | Streaming `VdfWriter`, `WriteOptions`, `to_vdf_string`, `to_vdf_bytes` | Output buffer only |
+
+## Parity vs Upstream (`keyvalues-parser 0.2.4`)
+
+| Feature | `keyvalues-parser 0.2.4` (Rust) | `vdf_keyvalues 0.1.0` (Blood) |
+|---|---|---|
+| Quoted & unquoted strings | Yes | Yes |
+| Escape sequences (`\"`, `\\`, `\n`, `\r`, `\t`) | Yes | Yes (exact match) |
+| Raw/literal backslash mode | `literal_special_chars(true)` | `VdfOptions.raw()` / `parse_raw` |
+| `//` line & inline comments | Yes | Yes |
+| `#base` directives (raw quoted & unquoted) | Yes | Yes |
+| `#include` directives (top-level & nested) | No | Yes |
+| Source conditionals (`[$WIN32]`, `[!$OSX && $WINDOWS]`) | No | Yes + `eval_conditional` + `parse_filtered` |
+| Trailing `\0` tolerance | Yes | Yes |
+| UTF-8 BOM skipping | No | Yes (configurable) |
+| Duplicate keys | Yes (sorted `BTreeMap<K, Vec<V>>`) | Yes (preserves exact declaration order) |
+| Case-insensitive lookups | Manual | Built-in (`get_ci`, `get_all_ci`, `get_path_ci_view`) |
+| Zero-alloc streaming event parser | No (pest allocates `Box<ParserState>`) | Yes (`VdfEventIter`, `@budget(max_heap_allocs: 0)`) |
+| Max nesting depth guard (`MAX_DEPTH = 64`) | Stack-limited recursion | Iterative + explicit `MaxDepthExceeded` |
+| Steam Binary VDF (`0x00`..`0x08`) | No (text only) | Yes (`BinaryVdfIter` zero-alloc + `BinaryVdfWriter`) |
+| Canonical text rendering | `Display` / `render` / `render_raw` | `VdfWriter` / `to_vdf_string` / `WriteOptions.raw()` |
+| `serde` derive integration | Optional feature | Not applicable (Blood native AST/streaming) |
+
+## Known Limitations
+
+- `#base` and `#include` directives are parsed and exposed on `VdfDoc.directives` / `VdfEvent.Directive`, but files are not loaded from disk because this library is strictly pure (`caps: []`, zero I/O). Callers resolve external files via their own filesystem or virtual store.
+- Steam Binary VDF supports the 9 standard KeyValues wire tags (`0x00`..`0x08`); outer container headers specific to `appinfo.vdf` v27–v29 (magic, universe, app index table, string-pool v29 extension) are out of scope of the core KeyValues payload codec.
+
+## Verification
+
+```sh
+blood check
+blood lint
+blood test --engine vm
+```
+
+## Credits & License
+
+Clean-room Blood implementation inspired by `CosmicHarper/vdf-rs` (`keyvalues-parser 0.2.4`, MIT OR Apache-2.0). See `NOTICE.md` for upstream attribution and `LICENSE` for the full MIT License text.

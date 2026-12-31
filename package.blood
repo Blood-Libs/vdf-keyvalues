@@ -1,0 +1,14 @@
+/// Pure Blood zero-allocation codec for Valve Data Format (VDF / KeyValues v1 Text)
+/// and Steam Binary VDF (`appinfo.vdf` / `shortcuts.vdf`): zero-alloc streaming lexer
+/// (`VdfTokenIter`), streaming event cursor (`VdfEventIter`), Steam Binary VDF streaming
+/// reader (`BinaryVdfIter`) and writer (`BinaryVdfWriter`), high-level order- and
+/// duplicate-preserving AST (`VdfDoc`, `VdfObj`, `VdfValue`) with ASCII case-insensitive
+/// lookups and Source conditional evaluation, and canonical `VdfWriter`.
+/// Zero capabilities (`caps: []`), zero `unsafe`, zero external dependencies,
+/// freestanding `wasm32-unknown-unknown` compatible.
+Package {
+    name: "vdf_keyvalues"
+    version: "0.1.0"
+    src: "."
+    caps: []
+}

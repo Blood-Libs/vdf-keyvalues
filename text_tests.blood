@@ -1,0 +1,528 @@
+/// Comprehensive unit and upstream parity tests for VDF Text lexing, streaming,
+/// AST construction, case-insensitive lookups, Source conditionals, writer
+/// round-tripping, and malformed-input error handling.
+namespace vdf_keyvalues
+
+test "text_steam_libraryfolders_vdf" {
+    let sample: str = """
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"C:\\\\Program Files (x86)\\\\Steam"
+		"label"		""
+		"contentid"		"1234567890123456789"
+		"totalsize"		"0"
+		"update_clean_bytes_tally"		"4294967296"
+		"apps"
+		{
+			"228980"		"512340112"
+			"730"		"38451234567"
+			"440"		"24123456789"
+		}
+	}
+	"1"
+	{
+		"path"		"D:\\\\SteamLibrary"
+		"label"		"NVMe \\\"Fast\\\" Drive"
+		"apps"
+		{
+			"570"		"51200000000"
+		}
+	}
+}
+"""
+    let doc: VdfDoc = parse_str(sample)?
+    assert doc.key == "libraryfolders"
+    let .Some(root) = doc.root_obj_view() else { assert false; return }
+    assert root.len() == 2u64
+
+    let .Some(f0) = root.get_obj_ci_view("0") else { assert false; return }
+    assert f0.get_str_ci_view("PATH") == .Some("C:\\Program Files (x86)\\Steam")
+    assert f0.get_str_ci_view("label") == .Some("")
+    let .Some(tally) = f0.get_ci_view("update_clean_bytes_tally") else { assert false; return }
+    assert tally.as_u64() == .Some(4294967296u64)
+
+    let .Some(cs2) = doc.get_path_ci_view(["0", "APPS", "730"]) else { assert false; return }
+    assert cs2.as_u64() == .Some(38451234567u64)
+
+    let .Some(lbl1) = doc.get_path_ci_view(["1", "LABEL"]) else { assert false; return }
+    assert lbl1.as_str_view() == .Some("NVMe \"Fast\" Drive")
+
+    // Canonical writer round-trip
+    let rendered: str = to_vdf_string(doc)?
+    let reparsed: VdfDoc = parse_str(rendered)?
+    assert reparsed == doc
+}
+
+test "text_steam_config_and_appmanifest" {
+    let sample: str = """
+// Steam AppManifest ACF
+"AppState"
+{
+	"appid"		"730"
+	"Universe"		"1"
+	"name"		"Counter-Strike 2"
+	"StateFlags"		"4"
+	"installdir"		"Counter-Strike Global Offensive"
+	"SizeOnDisk"		"39214811234"
+	"AutoUpdateBehavior"		"0"
+	"AllowOtherDownloadsWhileRunning"		"1"
+	"InstalledDepots"
+	{
+		"2347770"
+		{
+			"manifest"		"8451234987123412345"
+			"size"		"36100123456"
+		}
+		"2347771"
+		{
+			"manifest"		"1234567890987654321"
+			"size"		"3114687778"
+		}
+	}
+	"UserConfig"
+	{
+		"language"		"english"
+	}
+}
+"""
+    let doc: VdfDoc = parse_str(sample)?
+    assert doc.key == "AppState"
+    let .Some(appid) = doc.get_ci_view("APPID") else { assert false; return }
+    assert appid.as_i64() == .Some(730i64)
+    let .Some(allow) = doc.get_ci_view("allowotherdownloadswhilerunning") else { assert false; return }
+    assert allow.as_bool() == .Some(true)
+    let .Some(auto_upd) = doc.get_ci_view("autoupdatebehavior") else { assert false; return }
+    assert auto_upd.as_bool() == .Some(false)
+    let .Some(depot_sz) = doc.get_path_ci_view(["installeddepots", "2347770", "size"]) else {
+        assert false
+        return
+    }
+    assert depot_sz.as_u64() == .Some(36100123456u64)
+}
+
+test "text_source_gameinfo_duplicate_keys_directives_and_conditionals" {
+    let sample: str = """
+#base "base_gameinfo.txt"
+#include "extra_mounts.vdf"
+
+// Source Engine gameinfo.txt
+"GameInfo"
+{
+	game	"Half-Life 2"
+	title	"HALF-LIFE'"
+	type	singleplayer_only
+	supportsvr	1 [$$WIN32]
+	FileSystem
+	{
+		SteamAppId	220
+		SearchPaths
+		{
+			game+mod	hl2/custom/*
+			game	|gameinfo_path|.
+			game	hl2
+			game	|all_source_engine_paths|hl2
+			platform	|all_source_engine_paths|platform
+			game	bin/win64 [!$$OSX && $$WINDOWS]
+			game	bin/linux64 [$$LINUX]
+			game	bin/osx64 [$$OSX]
+		}
+	}
+	"PlatformOnly" [$$WINDOWS || $$LINUX]
+	{
+		"Renderer"	"Vulkan" [$$LINUX]
+		"Renderer"	"DX11" [$$WINDOWS]
+	}
+	"ConsoleOnly" [$$X360 || $$PS3]
+	{
+		"LowMem"	"1"
+	}
+}
+"""
+    let doc: VdfDoc = parse_str(sample)?
+    assert doc.directives.len() == 2u64
+    let bases: Vec<str> = doc.bases()
+    let incs: Vec<str> = doc.includes()
+    assert bases.len() == 1u64
+    assert bases[0u64] == "base_gameinfo.txt"
+    assert incs.len() == 1u64
+    assert incs[0u64] == "extra_mounts.vdf"
+
+    let .Some(sp_val) = doc.get_path_ci_view(["filesystem", "searchpaths"]) else { assert false; return }
+    let .Some(sp) = sp_val.as_obj_view() else { assert false; return }
+    // 6 duplicate "game" entries in unfiltered AST
+    assert sp.count_key_ci("GAME") == 6u64
+    let all_games: Vec<VdfValue> = sp.get_all("game")
+    assert all_games.len() == 6u64
+    assert all_games[0u64].as_str_view() == .Some("|gameinfo_path|.")
+    assert all_games[1u64].as_str_view() == .Some("hl2")
+    assert all_games[3u64].as_str_view() == .Some("bin/win64")
+
+    // Filtered for Windows: keeps [!$OSX && $WINDOWS] and [$WINDOWS || $LINUX], drops $LINUX, $OSX, ConsoleOnly
+    let win_doc: VdfDoc = VdfDoc.parse_filtered(sample, VdfOptions.default(), ["WINDOWS", "WIN32"])?
+    let .Some(win_sp_val) = win_doc.get_path_ci_view(["filesystem", "searchpaths"]) else {
+        assert false
+        return
+    }
+    let .Some(win_sp) = win_sp_val.as_obj_view() else { assert false; return }
+    assert win_sp.count_key("game") == 4u64
+    assert win_doc.get_ci_view("ConsoleOnly").is_none()
+    let .Some(win_rend) = win_doc.get_path_ci_view(["PlatformOnly", "Renderer"]) else {
+        assert false
+        return
+    }
+    assert win_rend.as_str_view() == .Some("DX11")
+
+    // Filtered for Linux
+    let lin_doc: VdfDoc = VdfDoc.parse_filtered(sample, VdfOptions.default(), ["$$LINUX"])?
+    let .Some(lin_rend) = lin_doc.get_path_ci_view(["PlatformOnly", "Renderer"]) else {
+        assert false
+        return
+    }
+    assert lin_rend.as_str_view() == .Some("Vulkan")
+    assert lin_doc.get_ci_view("supportsvr").is_none()
+
+    // Writer round-trip preserves conditionals and duplicate keys
+    let rendered: str = to_vdf_string(doc)?
+    let reparsed: VdfDoc = parse_str(rendered)?
+    assert reparsed == doc
+}
+
+test "text_upstream_keyvalues_parser_parity_fixtures" {
+    // 1. basic.vdf (duplicate key with mixed Str and Obj values)
+    let basic: str = "\"Outer Key\"\n{\n\t\"Seq Key\"\t\"Str Val\"\n\t\"Seq Key\"\n\t{\n\t}\n}\n"
+    let d_basic: VdfDoc = parse_str(basic)?
+    assert d_basic.key == "Outer Key"
+    let .Some(b_root) = d_basic.root_obj_view() else { assert false; return }
+    let seqs: Vec<VdfValue> = b_root.get_all("Seq Key")
+    assert seqs.len() == 2u64
+    assert seqs[0u64].as_str_view() == .Some("Str Val")
+    assert seqs[1u64].is_obj()
+
+    // 2. compact.vdf: foo{bar"baz"""{}}//dense
+    let compact: str = "foo{bar\"baz\"\"\"{}}//dense"
+    let d_compact: VdfDoc = parse_str(compact)?
+    assert d_compact.key == "foo"
+    let .Some(c_root) = d_compact.root_obj_view() else { assert false; return }
+    assert c_root.len() == 2u64
+    assert c_root.get_str_view("bar") == .Some("baz")
+    assert c_root.get_obj_view("").is_some()
+
+    // 3. comments.vdf
+    let comments: str = "// before\n\"Outer Key\" // inline\n{\n\t// inside\n\t\"K\" \"V\"\n\t\"E\"\n\t{\n\t\t// empty\n\t}\n}\n// after"
+    let d_comm: VdfDoc = parse_str(comments)?
+    assert d_comm.key == "Outer Key"
+    assert d_comm.get_path_ci_view(["k"]).is_some()
+
+    // 4. unquoted_strings.vdf
+    let unq: str = "OuterKey\n{\n\tSequenceKey\tSequenceVal\n\tSequenceKey\n\t{\n\t}\n}\n"
+    let d_unq: VdfDoc = parse_str(unq)?
+    assert d_unq.key == "OuterKey"
+    let .Some(u_root) = d_unq.root_obj_view() else { assert false; return }
+    assert u_root.count_key("SequenceKey") == 2u64
+
+    // 5. special_characters.vdf (escaped \n\r\t\"\\ and literal tabs/newlines)
+    let spec: str = "\"Outer Key\"\n{\n\t\"Raw Tab\" \"\t\"\n\t\"Raw Newline\" \"\n\"\n\t\"Escaped\" \"\\n\\r\\t\\\"\\\\\"\n}\n"
+    let d_spec: VdfDoc = parse_str(spec)?
+    let .Some(s_root) = d_spec.root_obj_view() else { assert false; return }
+    assert s_root.get_str_view("Raw Tab") == .Some("\t")
+    assert s_root.get_str_view("Raw Newline") == .Some("\n")
+    assert s_root.get_str_view("Escaped") == .Some("\n\r\t\"\\")
+
+    // 6. raw_strings.vdf (literal backslashes)
+    let raw_in: str = "\"Some\\text\\here\"\n{\n    more\\text\\here and\\here\n}\n"
+    let d_raw: VdfDoc = parse_raw(raw_in)?
+    assert d_raw.key == "Some\\text\\here"
+    let .Some(r_root) = d_raw.root_obj_view() else { assert false; return }
+    assert r_root.get_str_view("more\\text\\here") == .Some("and\\here")
+
+    // Raw writer round-trip
+    let raw_rendered: str = to_vdf_string_with(d_raw, WriteOptions.raw())?
+    let d_raw2: VdfDoc = parse_raw(raw_rendered)?
+    assert d_raw2 == d_raw
+
+    // 7. base_multiple.vdf (raw quoted and unquoted #base with backslashes)
+    let bases_in: str = "#base \"one_base.res\"\n#base ../another_base.vdf\n#base other\\path\\sep.pop\n\n\"Key\"\n{\n}\n"
+    let d_bases: VdfDoc = parse_str(bases_in)?
+    let b_list: Vec<str> = d_bases.bases()
+    assert b_list.len() == 3u64
+    assert b_list[0u64] == "one_base.res"
+    assert b_list[1u64] == "../another_base.vdf"
+    assert b_list[2u64] == "other\\path\\sep.pop"
+
+    // 8. null_byte.vdf (trailing 0x00)
+    let nul_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    nul_bytes.push_str("// comment\n\"Key\"\n{\n}\n")
+    nul_bytes.push_byte(0u8)
+    let d_nul: VdfDoc = parse(nul_bytes.view_of())?
+    assert d_nul.key == "Key"
+
+    // 9. UTF-8 BOM
+    let bom_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    bom_bytes.push_byte(0xEFu8)
+    bom_bytes.push_byte(0xBBu8)
+    bom_bytes.push_byte(0xBFu8)
+    bom_bytes.push_str("\"Root\" \"Value\"")
+    let d_bom: VdfDoc = parse(bom_bytes.view_of())?
+    assert d_bom.key == "Root"
+    assert d_bom.value.as_str_view() == .Some("Value")
+
+    // 10. Upstream fuzzer valid regressions
+    let f1: VdfDoc = parse_str("\\ \"\"")?
+    assert f1.key == "\\"
+    assert f1.value.as_str_view() == .Some("")
+    let f2: VdfDoc = parse_str("\"\" \"\\r\\\\\\n\\t\\\"\"")?
+    assert f2.key == ""
+    assert f2.value.as_str_view() == .Some("\r\\\n\t\"")
+}
+
+test "text_span_zero_alloc_unescape_and_compare" {
+    let raw_vdf: [u8] = b"\"Hello\\t\\\"World\\\"\\nLine2\" \"Plain\""
+    let it: VdfEventIter = VdfEventIter.new(raw_vdf)
+    let .Some(ev) = it.next()? else { assert false; return }
+    let .StrPair { key, value, .. } = ev else { assert false; return }
+
+    assert key.needs_unescape()
+    assert !value.needs_unescape()
+    assert key.decoded_len()? == 19u64
+    assert key.eq_bytes(b"Hello\t\"World\"\nLine2")
+    assert key.eq_ascii_ci(b"hello\t\"WORLD\"\nline2")
+    assert !key.eq_bytes(b"Hello\t\"World\"\nLine3")
+    assert value.eq_bytes(b"Plain")
+    assert value.eq_ascii_ci(b"PLAIN")
+
+    let stack_buf: [u8; 32] = [0u8; 32]
+    let n: u64 = key.decode_into(mut stack_buf)?
+    assert n == 19u64
+    assert slice_eq(stack_buf[0u64..n], b"Hello\t\"World\"\nLine2")
+
+    // Small buffer returns BufferTooSmall
+    let tiny: [u8; 4] = [0u8; 4]
+    let res_small: Result<u64, VdfError> = try key.decode_into(mut tiny)
+    let too_small: bool = match res_small {
+        .Err(.BufferTooSmall { needed, capacity }) => needed == 19u64 && capacity == 4u64,
+        _ => false,
+    }
+    assert too_small
+}
+
+test "text_conditional_evaluator_expressions" {
+    let defs: [str; 2] = ["WINDOWS", "WIN32"]
+    assert eval_conditional(b"[$WIN32]", defs)?
+    assert eval_conditional(b"$windows", defs)?
+    assert eval_conditional(b"[!$OSX && $WINDOWS]", defs)?
+    assert !eval_conditional(b"[$OSX && $WINDOWS]", defs)?
+    assert eval_conditional(b"[$OSX || $WIN32]", defs)?
+    assert eval_conditional(b"[!($OSX || $LINUX) && ($WIN32 || $X360)]", defs)?
+    assert !eval_conditional(b"[!!$LINUX]", defs)?
+
+    // Invalid conditionals
+    let r1: Result<bool, VdfError> = try eval_conditional(b"[]", defs)
+    let r2: Result<bool, VdfError> = try eval_conditional(b"[$WIN32 &&]", defs)
+    let r3: Result<bool, VdfError> = try eval_conditional(b"[($WIN32]", defs)
+    assert r1 is .Err(.InvalidConditional { .. })
+    assert r2 is .Err(.InvalidConditional { .. })
+    assert r3 is .Err(.InvalidConditional { .. })
+}
+
+test "text_multi_root_mode" {
+    let src: [u8] = b"\"First\" { \"a\" \"1\" } \"Second\" { \"b\" \"2\" }"
+    let opts: VdfOptions = VdfOptions.default()
+    opts.allow_multi_root = true
+    let it: VdfEventIter = VdfEventIter.with_options(src, opts)
+    let objs: u64 = 0u64
+    let pairs: u64 = 0u64
+    let ends: u64 = 0u64
+    loop {
+        let .Some(ev) = it.next()? else { break }
+        match ev {
+            .BeginObj { .. } => { objs += 1u64 },
+            .StrPair { .. } => { pairs += 1u64 },
+            .EndObj { .. } => { ends += 1u64 },
+            .Directive { .. } => {},
+        }
+    }
+    assert objs == 2u64
+    assert pairs == 2u64
+    assert ends == 2u64
+}
+
+test "text_depth_limit_64_pass_65_fail" {
+    // Depth 64 succeeds
+    let ok_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0u64
+    while i < 64u64 {
+        ok_buf.push_str("a { ")
+        i += 1u64
+    }
+    ok_buf.push_str("\"leaf\" \"ok\"")
+    let j: u64 = 0u64
+    while j < 64u64 {
+        ok_buf.push_str(" }")
+        j += 1u64
+    }
+    let doc: VdfDoc = parse(ok_buf.view_of())?
+    assert doc.key == "a"
+
+    // Depth 65 fails MaxDepthExceeded
+    let deep_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let k: u64 = 0u64
+    while k < 65u64 {
+        deep_buf.push_str("a { ")
+        k += 1u64
+    }
+    let m: u64 = 0u64
+    while m < 65u64 {
+        deep_buf.push_str(" }")
+        m += 1u64
+    }
+    let res_deep: Result<VdfDoc, VdfError> = try parse(deep_buf.view_of())
+    let hit_limit: bool = match res_deep {
+        .Err(.MaxDepthExceeded { limit, .. }) => limit == MAX_DEPTH,
+        _ => false,
+    }
+    assert hit_limit
+}
+
+priv fn raw_writer_quote_case() -> str fails { VdfError } {
+    let w: VdfWriter = VdfWriter.with_options(WriteOptions.raw())
+    w.write_str_pair("k", "bad\"quote")?
+    w.finish_str()?
+}
+
+test "text_errors_and_corruptions_zero_traps" {
+    assert (try parse_str("")) is .Err(.EmptyDocument)
+    assert (try parse_str("  // only comment\n\t")) is .Err(.EmptyDocument)
+    assert (try parse_str("#base no_vdf")) is .Err(.EmptyDocument)
+    assert (try parse_str("\"key\" \"unterminated")) is .Err(.UnterminatedString { .. })
+
+    let r_esc: Result<VdfDoc, VdfError> = try parse_str("\"k\" \"bad\\x\"")
+    let e_esc: bool = match r_esc {
+        .Err(.InvalidEscape { byte, .. }) => byte == 120u8,
+        _ => false,
+    }
+    assert e_esc
+
+    let r_unc: Result<VdfDoc, VdfError> = try parse_str("a { b \"c\"")
+    let e_unc: bool = match r_unc {
+        .Err(.UnclosedObject { depth }) => depth == 1u64,
+        _ => false,
+    }
+    assert e_unc
+
+    assert (try parse_str("}")) is .Err(.UnexpectedCloseBrace { .. })
+    assert (try parse_str("\"only_key\"")) is .Err(.ExpectedValue { .. })
+    assert (try parse_str("foo {}\n\ntrailing bytes")) is .Err(.TrailingContent { .. })
+    assert (try parse_str("#base { }")) is .Err(.InvalidDirective { .. })
+    assert (try parse_str("\"k\" \"v\" []")) is .Err(.InvalidConditional { .. })
+    assert (try raw_writer_quote_case()) is .Err(.InvalidWriterState)
+}
+
+test "text_lexer_peek_and_strict_preset" {
+    let src: [u8] = b"// lead\n\"k\" \"v\""
+    let lex: VdfTokenIter = VdfTokenIter.with_options(src, VdfOptions.strict_vdf_rs())
+    assert lex.peek_byte() == .Some(34u8)
+    assert lex.peek_kind()? == .Some(.String)
+    let .Some(t1) = lex.peek()? else { assert false; return }
+    assert t1.span.eq_bytes(b"k")
+    let .Some(t1b) = lex.next()? else { assert false; return }
+    assert t1b.span.eq_bytes(b"k")
+    let .Some(t2) = lex.next()? else { assert false; return }
+    assert t2.span.eq_bytes(b"v")
+    assert lex.next()?.is_none()
+    assert lex.remaining() == 0u64
+
+    // Space-indented writer round-trip
+    let doc: VdfDoc = parse_str("\"Root\" { \"A\" \"1\" \"A\" \"2\" }")?
+    let wopts: WriteOptions = WriteOptions.default()
+    wopts.indent_with_tabs = false
+    wopts.indent_spaces = 2u64
+    let rendered: str = to_vdf_string_with(doc, wopts)?
+    assert parse_str(rendered)? == doc
+}
+
+test "text_streaming_writer_ast_accessors_and_inline_include" {
+    let w: VdfWriter = VdfWriter.with_capacity(256u64, WriteOptions.default())
+    w.write_directive(.Base, "common\\base.vdf")?
+    w.begin_obj("ItemsGame")?
+    w.write_directive(.Include, "weapons\\rifles.vdf")?
+    w.write_str_pair("Tag", "alpha")?
+    w.write_str_pair("tag", "beta")?
+    w.write_str_pair("TAG", "gamma")?
+    w.write_str_pair("Ratio", "0.75")?
+    w.write_str_pair("NegInt", "-99")?
+    w.begin_obj_cond("Platform", .Some("$$WIN32"))?
+    w.write_str_pair_cond("Shader", "dx11", .Some("!$$OSX && $$WINDOWS"))?
+    w.end_obj()?
+    w.end_obj()?
+    let raw: Vec<u8> = w.finish_bytes()?
+
+    let doc: VdfDoc = parse(raw.view_of())?
+    assert doc.bases().len() == 1u64
+    assert doc.includes().len() == 1u64
+    assert doc.includes()[0u64] == "weapons\\rifles.vdf"
+
+    let .Some(root) = doc.root_obj_view() else { assert false; return }
+    assert root.contains_key("Tag")
+    assert !root.contains_key("tAg")
+    assert root.contains_key_ci("tAg")
+    assert root.count_key_ci("tag") == 3u64
+    let all_ci: Vec<VdfValue> = root.get_all_ci("TAG")
+    assert all_ci.len() == 3u64
+    assert all_ci[0u64].as_str() == .Some("alpha")
+    assert all_ci[1u64].as_str() == .Some("beta")
+    assert all_ci[2u64].as_str() == .Some("gamma")
+
+    let .Some(ratio) = root.get_ci("ratio") else { assert false; return }
+    assert ratio.as_f64() == .Some(0.75f64)
+    let .Some(neg) = root.get_ci("negint") else { assert false; return }
+    assert neg.as_i64() == .Some(-99i64)
+
+    let bytes2: Vec<u8> = to_vdf_bytes(doc)?
+    assert parse(bytes2.view_of())? == doc
+}
+
+test "text_steam_config_vdf_nested_accounts" {
+    let cfg: str = """
+"InstallConfigStore"
+{
+	"Software"
+	{
+		"Valve"
+		{
+			"Steam"
+			{
+				"Accounts"
+				{
+					"gordon"
+					{
+						"SteamID"		"76561197960287930"
+					}
+					"alyx"
+					{
+						"SteamID"		"76561197960287931"
+					}
+				}
+				"DownloadThrottleKbps"		"0"
+				"ShaderCacheManager"
+				{
+					"EnableShaderBackgroundProcessing"		"1"
+				}
+			}
+		}
+	}
+}
+"""
+    let doc: VdfDoc = parse_str(cfg)?
+    let .Some(sid) = doc.get_path_ci_view(["software", "valve", "steam", "accounts", "gordon", "steamid"]) else {
+        assert false
+        return
+    }
+    assert sid.as_u64() == .Some(76561197960287930u64)
+    let .Some(bg) = doc.get_path_ci_view(["SOFTWARE", "VALVE", "STEAM", "SHADERCACHEMANAGER", "ENABLESHADERBACKGROUNDPROCESSING"]) else {
+        assert false
+        return
+    }
+    assert bg.as_bool() == .Some(true)
+}

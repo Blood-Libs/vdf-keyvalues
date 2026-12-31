@@ -1,0 +1,524 @@
+/// Steam Binary VDF (`appinfo.vdf`, `shortcuts.vdf`, `packageinfo.vdf`) zero-allocation
+/// streaming parser (`BinaryVdfIter`) and canonical writer (`BinaryVdfWriter`).
+///
+/// Supports all 9 Valve Binary VDF wire tags:
+/// - `0x00` Map (`BeginMap` / nested object)
+/// - `0x01` String (NUL-terminated UTF-8)
+/// - `0x02` Int32 (little-endian signed 32-bit integer)
+/// - `0x03` Float32 (little-endian IEEE-754 single-precision float)
+/// - `0x04` Pointer (little-endian unsigned 32-bit pointer/handle)
+/// - `0x05` WideString (NUL-terminated UTF-16LE byte sequence)
+/// - `0x06` Color (4-byte RGBA color)
+/// - `0x07` Uint64 (little-endian unsigned 64-bit integer)
+/// - `0x08` EndMap (object terminator)
+namespace vdf_keyvalues
+
+/// Binary VDF wire type tags.
+pub const BIN_TAG_MAP: u8 = 0x00u8
+pub const BIN_TAG_STRING: u8 = 0x01u8
+pub const BIN_TAG_INT32: u8 = 0x02u8
+pub const BIN_TAG_FLOAT32: u8 = 0x03u8
+pub const BIN_TAG_POINTER: u8 = 0x04u8
+pub const BIN_TAG_WIDESTRING: u8 = 0x05u8
+pub const BIN_TAG_COLOR: u8 = 0x06u8
+pub const BIN_TAG_UINT64: u8 = 0x07u8
+pub const BIN_TAG_END: u8 = 0x08u8
+
+/// 4-byte RGBA color value stored by Binary VDF tag `0x06`.
+@derive(Copy, Eq, Show)
+pub struct BinaryColor {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub a: u8
+}
+
+/// Pack RGBA bytes into a little-endian `u32` (`r | (g << 8) | (b << 16) | (a << 24)`).
+@inline(always)
+pub fn BinaryColor.to_u32_le(c: BinaryColor) -> u32 {
+    c.r.to_u32()
+        | (c.g.to_u32() << 8u32)
+        | (c.b.to_u32() << 16u32)
+        | (c.a.to_u32() << 24u32)
+}
+
+/// Unpack a little-endian `u32` into RGBA components.
+@inline(always)
+pub fn BinaryColor.from_u32_le(raw: u32) -> BinaryColor {
+    BinaryColor {
+        r: (raw & 0xFFu32).to_u8(),
+        g: ((raw >> 8u32) & 0xFFu32).to_u8(),
+        b: ((raw >> 16u32) & 0xFFu32).to_u8(),
+        a: ((raw >> 24u32) & 0xFFu32).to_u8(),
+    }
+}
+
+/// One zero-copy event emitted by [[BinaryVdfIter]].
+@derive(Copy)
+pub enum BinaryVdfEvent {
+    /// `0x00` — start of a nested map/object.
+    BeginMap { pub key: [u8] }
+    /// `0x01` — NUL-terminated UTF-8 string value (excluding trailing NUL).
+    Str { pub key: [u8], pub value: [u8] }
+    /// `0x02` — signed 32-bit little-endian integer.
+    Int32 { pub key: [u8], pub value: i32 }
+    /// `0x03` — IEEE-754 32-bit little-endian float (with raw bit pattern preserved).
+    Float32 { pub key: [u8], pub bits: u32, pub value: f32 }
+    /// `0x04` — unsigned 32-bit pointer/handle.
+    Pointer { pub key: [u8], pub value: u32 }
+    /// `0x05` — UTF-16LE wide string bytes (even length, excluding trailing `0x00 0x00`).
+    WideString { pub key: [u8], pub utf16le: [u8] }
+    /// `0x06` — 4-byte RGBA color.
+    Color { pub key: [u8], pub color: BinaryColor }
+    /// `0x07` — unsigned 64-bit little-endian integer.
+    Uint64 { pub key: [u8], pub value: u64 }
+    /// `0x08` — end of the current map/object.
+    EndMap
+}
+
+/// Zero-allocation streaming parser for Steam Binary VDF buffers.
+@derive(Copy)
+pub struct BinaryVdfIter {
+    priv data: [u8]
+    priv pos: u64
+    priv depth: u64
+    priv max_depth: u64
+    priv allow_trailing_end: bool
+    priv started: bool
+    priv done: bool
+}
+
+/// Create a new Binary VDF cursor with `max_depth = MAX_DEPTH` (64) and
+/// `allow_trailing_end = true` (accepts both `appinfo.vdf` single-`0x08` and
+/// `shortcuts.vdf` double-`0x08` terminators).
+pub fn BinaryVdfIter.new(data: [u8]) -> BinaryVdfIter from { data } {
+    BinaryVdfIter {
+        data: data,
+        pos: 0u64,
+        depth: 0u64,
+        max_depth: MAX_DEPTH,
+        allow_trailing_end: true,
+        started: false,
+        done: false,
+    }
+}
+
+/// Create a Binary VDF cursor with explicit `max_depth` and trailing `0x08` policy.
+pub fn BinaryVdfIter.with_options(
+    data: [u8],
+    max_depth: u64,
+    allow_trailing_end: bool,
+) -> BinaryVdfIter from { data } {
+    BinaryVdfIter {
+        data: data,
+        pos: 0u64,
+        depth: 0u64,
+        max_depth: max_depth,
+        allow_trailing_end: allow_trailing_end,
+        started: false,
+        done: false,
+    }
+}
+
+/// Current byte offset within the Binary VDF buffer.
+@inline(always)
+pub fn BinaryVdfIter.pos(it: BinaryVdfIter) -> u64 {
+    it.pos
+}
+
+/// Remaining unread bytes in the Binary VDF buffer.
+@inline(always)
+pub fn BinaryVdfIter.remaining(it: BinaryVdfIter) -> u64 {
+    it.data.len() - it.pos
+}
+
+/// Current map nesting depth.
+@inline(always)
+pub fn BinaryVdfIter.depth(it: BinaryVdfIter) -> u64 {
+    it.depth
+}
+
+priv fn find_cstr_end(data: [u8], start: u64) -> u64 fails { VdfError } {
+    let n: u64 = data.len()
+    let p: u64 = start
+    while p < n {
+        if data[p] == 0u8 {
+            return p
+        }
+        p += 1u64
+    }
+    fail .UnterminatedCString { offset: start }
+}
+
+priv fn find_wide_cstr_end(data: [u8], start: u64) -> u64 fails { VdfError } {
+    let n: u64 = data.len()
+    let p: u64 = start
+    while p + 1u64 < n {
+        if data[p] == 0u8 && data[p + 1u64] == 0u8 {
+            return p
+        }
+        p += 2u64
+    }
+    fail .UnterminatedWideString { offset: start }
+}
+
+priv fn ensure_bytes_at(data: [u8], pos: u64, needed: u64) fails { VdfError } {
+    let avail: u64 = data.len() - pos
+    if avail < needed {
+        fail .TruncatedBinary { offset: pos, needed: needed, available: avail }
+    }
+}
+
+/// Decode the next [[BinaryVdfEvent]] from the binary stream with zero heap allocations.
+pub fn BinaryVdfIter.next(mut it: BinaryVdfIter) -> Option<BinaryVdfEvent> from { it } fails { VdfError } {
+    if it.done {
+        return .None
+    }
+    let n: u64 = it.data.len()
+    if !it.started {
+        if n == 0u64 {
+            fail .EmptyDocument
+        }
+        it.started = true
+    }
+
+    if it.pos >= n {
+        if it.depth > 0u64 {
+            fail .UnclosedObject { depth: it.depth }
+        }
+        it.done = true
+        return .None
+    }
+
+    let tag_off: u64 = it.pos
+    let tag: u8 = it.data[tag_off]
+    let p: u64 = tag_off + 1u64
+
+    if tag == BIN_TAG_END {
+        it.pos = p
+        if it.depth == 0u64 {
+            if it.allow_trailing_end && it.pos == n {
+                it.done = true
+                return .None
+            }
+            fail .UnexpectedBinaryEnd { offset: tag_off }
+        }
+        it.depth -= 1u64
+        return .Some(.EndMap)
+    }
+
+    if tag > BIN_TAG_UINT64 {
+        it.pos = p
+        fail .UnknownBinaryTag { offset: tag_off, tag: tag }
+    }
+
+    let key_start: u64 = p
+    let key_end: u64 = find_cstr_end(it.data, key_start)?
+    p = key_end + 1u64
+
+    match tag {
+        0x00u8 => {
+            it.pos = p
+            if it.depth >= it.max_depth {
+                fail .MaxDepthExceeded { offset: tag_off, limit: it.max_depth }
+            }
+            it.depth += 1u64
+            .Some(.BeginMap { key: it.data[key_start..key_end] })
+        },
+        0x01u8 => {
+            let val_start: u64 = p
+            let val_end: u64 = find_cstr_end(it.data, val_start)?
+            it.pos = val_end + 1u64
+            .Some(.Str {
+                key: it.data[key_start..key_end],
+                value: it.data[val_start..val_end],
+            })
+        },
+        0x02u8 => {
+            ensure_bytes_at(it.data, p, 4u64)?
+            let v: i32 = std.bytes.load_i32_le(it.data, p)
+            it.pos = p + 4u64
+            .Some(.Int32 { key: it.data[key_start..key_end], value: v })
+        },
+        0x03u8 => {
+            ensure_bytes_at(it.data, p, 4u64)?
+            let bits: u32 = std.bytes.load_u32_le(it.data, p)
+            it.pos = p + 4u64
+            let fv: f32 = std.f32.from_bits(bits)
+            .Some(.Float32 { key: it.data[key_start..key_end], bits: bits, value: fv })
+        },
+        0x04u8 => {
+            ensure_bytes_at(it.data, p, 4u64)?
+            let ptr_val: u32 = std.bytes.load_u32_le(it.data, p)
+            it.pos = p + 4u64
+            .Some(.Pointer { key: it.data[key_start..key_end], value: ptr_val })
+        },
+        0x05u8 => {
+            let w_start: u64 = p
+            let w_end: u64 = find_wide_cstr_end(it.data, w_start)?
+            it.pos = w_end + 2u64
+            .Some(.WideString {
+                key: it.data[key_start..key_end],
+                utf16le: it.data[w_start..w_end],
+            })
+        },
+        0x06u8 => {
+            ensure_bytes_at(it.data, p, 4u64)?
+            let c: BinaryColor = BinaryColor {
+                r: it.data[p],
+                g: it.data[p + 1u64],
+                b: it.data[p + 2u64],
+                a: it.data[p + 3u64],
+            }
+            it.pos = p + 4u64
+            .Some(.Color { key: it.data[key_start..key_end], color: c })
+        },
+        0x07u8 => {
+            ensure_bytes_at(it.data, p, 8u64)?
+            let v: u64 = std.bytes.load_u64_le(it.data, p)
+            it.pos = p + 8u64
+            .Some(.Uint64 { key: it.data[key_start..key_end], value: v })
+        },
+        _ => {
+            it.pos = p
+            fail .UnknownBinaryTag { offset: tag_off, tag: tag }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UTF-16LE WideString Conversion Helpers
+// ---------------------------------------------------------------------------
+
+/// Decode a Binary VDF UTF-16LE byte slice (excluding NUL terminator) into a UTF-8 `str`.
+pub fn decode_wide_string(utf16le: [u8]) -> str fails { VdfError } {
+    let n: u64 = utf16le.len()
+    if (n & 1u64) != 0u64 {
+        fail .UnterminatedWideString { offset: n }
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0u64
+    while i < n {
+        let unit: u32 = std.bytes.load_u16_le(utf16le, i).to_u32()
+        i += 2u64
+        if unit >= 0xD800u32 && unit <= 0xDBFFu32 {
+            if i >= n {
+                fail .InvalidUtf8 { offset: i - 2u64 }
+            }
+            let lo: u32 = std.bytes.load_u16_le(utf16le, i).to_u32()
+            if lo < 0xDC00u32 || lo > 0xDFFFu32 {
+                fail .InvalidUtf8 { offset: i }
+            }
+            i += 2u64
+            let cp: u32 = 0x10000u32 + (((unit - 0xD800u32) << 10u32) | (lo - 0xDC00u32))
+            let _ = out.push_scalar(cp)
+        } else if unit >= 0xDC00u32 && unit <= 0xDFFFu32 {
+            fail .InvalidUtf8 { offset: i - 2u64 }
+        } else {
+            let _ = out.push_scalar(unit)
+        }
+    }
+    out.to_str() catch { std.Malformed { at } => fail .InvalidUtf8 { offset: at } }
+}
+
+/// Encode a UTF-8 `str` into UTF-16LE bytes (without NUL terminator) suitable for `BinaryVdfWriter.write_wide_string`.
+pub fn encode_wide_string(s: str) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len() * 2u64)
+    for cp in s.chars() {
+        if cp <= 0xFFFFu32 {
+            out.push_u16_le(cp.to_u16())
+        } else {
+            let v: u32 = cp - 0x10000u32
+            let hi: u16 = (0xD800u32 + (v >> 10u32)).to_u16()
+            let lo: u16 = (0xDC00u32 + (v & 0x3FFu32)).to_u16()
+            out.push_u16_le(hi)
+            out.push_u16_le(lo)
+        }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+// ---------------------------------------------------------------------------
+// Steam Binary VDF Writer
+// ---------------------------------------------------------------------------
+
+/// Streaming encoder for Steam Binary VDF (`appinfo.vdf` / `shortcuts.vdf`).
+pub struct BinaryVdfWriter {
+    priv buf: std.bytes.Bytes
+    priv depth: u64
+    priv max_depth: u64
+    priv trailing_end_written: bool
+}
+
+/// Create an empty [[BinaryVdfWriter]].
+pub fn BinaryVdfWriter.new() -> BinaryVdfWriter {
+    BinaryVdfWriter {
+        buf: std.bytes.Bytes.new(),
+        depth: 0u64,
+        max_depth: MAX_DEPTH,
+        trailing_end_written: false,
+    }
+}
+
+/// Create a [[BinaryVdfWriter]] with preallocated byte capacity.
+pub fn BinaryVdfWriter.with_capacity(cap: u64) -> BinaryVdfWriter {
+    BinaryVdfWriter {
+        buf: std.bytes.Bytes.with_capacity(cap),
+        depth: 0u64,
+        max_depth: MAX_DEPTH,
+        trailing_end_written: false,
+    }
+}
+
+/// Borrow the bytes written so far.
+pub fn BinaryVdfWriter.view_of(w: BinaryVdfWriter) -> [u8] {
+    w.buf.view_of()
+}
+
+/// Current open map depth.
+pub fn BinaryVdfWriter.depth(w: BinaryVdfWriter) -> u64 {
+    w.depth
+}
+
+priv fn push_cstr_checked(mut w: BinaryVdfWriter, s: [u8]) fails { VdfError } {
+    if slice_contains_byte(s, 0u8) {
+        fail .InvalidWriterState
+    }
+    w.buf.push_bytes(s)
+    w.buf.push_byte(0u8)
+}
+
+priv fn check_can_write(w: BinaryVdfWriter) fails { VdfError } {
+    if w.trailing_end_written {
+        fail .InvalidWriterState
+    }
+}
+
+/// Write a `0x00` BeginMap header for `key` and increase nesting depth.
+pub fn BinaryVdfWriter.begin_map(mut w: BinaryVdfWriter, key: [u8]) fails { VdfError } {
+    check_can_write(w)?
+    if w.depth >= w.max_depth {
+        fail .MaxDepthExceeded { offset: w.buf.len(), limit: w.max_depth }
+    }
+    if slice_contains_byte(key, 0u8) {
+        fail .InvalidWriterState
+    }
+    w.buf.push_byte(BIN_TAG_MAP)
+    w.buf.push_bytes(key)
+    w.buf.push_byte(0u8)
+    w.depth += 1u64
+}
+
+/// Write a `0x01` String entry (`key`, `value`). Neither may contain embedded NUL bytes.
+pub fn BinaryVdfWriter.write_str(mut w: BinaryVdfWriter, key: [u8], value: [u8]) fails { VdfError } {
+    check_can_write(w)?
+    if slice_contains_byte(key, 0u8) || slice_contains_byte(value, 0u8) {
+        fail .InvalidWriterState
+    }
+    w.buf.push_byte(BIN_TAG_STRING)
+    w.buf.push_bytes(key)
+    w.buf.push_byte(0u8)
+    w.buf.push_bytes(value)
+    w.buf.push_byte(0u8)
+}
+
+/// Write a `0x02` Int32 entry.
+pub fn BinaryVdfWriter.write_int32(mut w: BinaryVdfWriter, key: [u8], value: i32) fails { VdfError } {
+    check_can_write(w)?
+    w.buf.push_byte(BIN_TAG_INT32)
+    push_cstr_checked(mut w, key)?
+    w.buf.push_u32_le(value.to_u32())
+}
+
+/// Write a `0x03` Float32 entry from an `f32`.
+pub fn BinaryVdfWriter.write_float32(mut w: BinaryVdfWriter, key: [u8], value: f32) fails { VdfError } {
+    w.write_float32_bits(key, value.to_bits())?
+}
+
+/// Write a `0x03` Float32 entry from exact IEEE-754 `u32` bits.
+pub fn BinaryVdfWriter.write_float32_bits(mut w: BinaryVdfWriter, key: [u8], bits: u32) fails { VdfError } {
+    check_can_write(w)?
+    w.buf.push_byte(BIN_TAG_FLOAT32)
+    push_cstr_checked(mut w, key)?
+    w.buf.push_u32_le(bits)
+}
+
+/// Write a `0x04` Pointer entry.
+pub fn BinaryVdfWriter.write_pointer(mut w: BinaryVdfWriter, key: [u8], value: u32) fails { VdfError } {
+    check_can_write(w)?
+    w.buf.push_byte(BIN_TAG_POINTER)
+    push_cstr_checked(mut w, key)?
+    w.buf.push_u32_le(value)
+}
+
+/// Write a `0x05` WideString entry from UTF-16LE bytes (must have even length and no embedded `0x00 0x00`).
+pub fn BinaryVdfWriter.write_wide_string(
+    mut w: BinaryVdfWriter,
+    key: [u8],
+    utf16le: [u8],
+) fails { VdfError } {
+    check_can_write(w)?
+    let n: u64 = utf16le.len()
+    if (n & 1u64) != 0u64 {
+        fail .InvalidWriterState
+    }
+    let i: u64 = 0u64
+    while i < n {
+        if utf16le[i] == 0u8 && utf16le[i + 1u64] == 0u8 {
+            fail .InvalidWriterState
+        }
+        i += 2u64
+    }
+    w.buf.push_byte(BIN_TAG_WIDESTRING)
+    push_cstr_checked(mut w, key)?
+    w.buf.push_bytes(utf16le)
+    w.buf.push_byte(0u8)
+    w.buf.push_byte(0u8)
+}
+
+/// Write a `0x06` Color entry.
+pub fn BinaryVdfWriter.write_color(mut w: BinaryVdfWriter, key: [u8], color: BinaryColor) fails { VdfError } {
+    check_can_write(w)?
+    w.buf.push_byte(BIN_TAG_COLOR)
+    push_cstr_checked(mut w, key)?
+    w.buf.push_byte(color.r)
+    w.buf.push_byte(color.g)
+    w.buf.push_byte(color.b)
+    w.buf.push_byte(color.a)
+}
+
+/// Write a `0x07` Uint64 entry.
+pub fn BinaryVdfWriter.write_uint64(mut w: BinaryVdfWriter, key: [u8], value: u64) fails { VdfError } {
+    check_can_write(w)?
+    w.buf.push_byte(BIN_TAG_UINT64)
+    push_cstr_checked(mut w, key)?
+    w.buf.push_u64_le(value)
+}
+
+/// Write a `0x08` EndMap byte closing the current open map.
+pub fn BinaryVdfWriter.end_map(mut w: BinaryVdfWriter) fails { VdfError } {
+    check_can_write(w)?
+    if w.depth == 0u64 {
+        fail .InvalidWriterState
+    }
+    w.buf.push_byte(BIN_TAG_END)
+    w.depth -= 1u64
+}
+
+/// Write an explicit trailing `0x08` terminator at depth 0 (as used by Steam `shortcuts.vdf`).
+pub fn BinaryVdfWriter.write_trailing_end(mut w: BinaryVdfWriter) fails { VdfError } {
+    check_can_write(w)?
+    if w.depth != 0u64 || w.buf.is_empty() {
+        fail .InvalidWriterState
+    }
+    w.buf.push_byte(BIN_TAG_END)
+    w.trailing_end_written = true
+}
+
+/// Finalize the binary stream, requiring all opened maps to be closed (`depth == 0`).
+pub fn BinaryVdfWriter.finish(move w: BinaryVdfWriter) -> Vec<u8> fails { VdfError } {
+    if w.depth != 0u64 || w.buf.is_empty() {
+        fail .InvalidWriterState
+    }
+    std.bytes.Bytes.into_vec(move w.buf)
+}

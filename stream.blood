@@ -1,0 +1,271 @@
+/// Zero-allocation streaming event cursor (`VdfEventIter`) for Valve Data Format
+/// (VDF / KeyValues v1 Text).
+///
+/// `VdfEventIter` is `@derive(Copy)` over borrowed `[u8]` input, requires O(1) stack
+/// state with zero heap allocations, enforces `max_depth` (`MAX_DEPTH = 64`), and
+/// emits structured `Directive`, `BeginObj`, `StrPair`, and `EndObj` events.
+namespace vdf_keyvalues
+
+priv const STATE_BEFORE_ROOT: u8 = 0u8
+priv const STATE_IN_OBJ: u8 = 1u8
+priv const STATE_AFTER_ROOT: u8 = 2u8
+priv const STATE_DONE: u8 = 3u8
+
+/// Preprocessor directive kind (`#base` or `#include`).
+@derive(Copy, Eq, Show)
+pub enum DirectiveKind {
+    Base
+    Include
+}
+
+/// One structural event emitted by [[VdfEventIter]].
+@derive(Copy)
+pub enum VdfEvent {
+    /// A `#base <path>` or `#include <path>` directive.
+    Directive { pub kind: DirectiveKind, pub path: VdfSpan }
+    /// Start of a KeyValues object (`key { ... }`), with optional Source conditional.
+    BeginObj { pub key: VdfSpan, pub cond: Option<VdfSpan> }
+    /// A leaf key-value string pair (`key "value"`), with optional Source conditional.
+    StrPair { pub key: VdfSpan, pub value: VdfSpan, pub cond: Option<VdfSpan> }
+    /// End of the current KeyValues object (`}`), with optional trailing conditional.
+    EndObj { pub cond: Option<VdfSpan> }
+}
+
+/// Zero-allocation streaming VDF text parser cursor.
+@derive(Copy)
+pub struct VdfEventIter {
+    priv data: [u8]
+    priv pos: u64
+    priv opts: VdfOptions
+    priv depth: u64
+    priv state: u8
+}
+
+/// Create a new streaming event cursor with [[VdfOptions.default()]].
+pub fn VdfEventIter.new(data: [u8]) -> VdfEventIter from { data } {
+    VdfEventIter.with_options(data, VdfOptions.default())
+}
+
+/// Create a new streaming event cursor with custom [[VdfOptions]].
+pub fn VdfEventIter.with_options(data: [u8], opts: VdfOptions) -> VdfEventIter from { data } {
+    let start: u64 = if opts.allow_utf8_bom
+        && data.len() >= 3u64
+        && data[0u64] == 0xEFu8
+        && data[1u64] == 0xBBu8
+        && data[2u64] == 0xBFu8
+    {
+        3u64
+    } else {
+        0u64
+    }
+    VdfEventIter {
+        data: data,
+        pos: start,
+        opts: opts,
+        depth: 0u64,
+        state: STATE_BEFORE_ROOT,
+    }
+}
+
+/// Current object nesting depth (`0` outside any `{ ... }` object).
+@inline(always)
+pub fn VdfEventIter.depth(it: VdfEventIter) -> u64 {
+    it.depth
+}
+
+/// Current byte offset in the input buffer.
+@inline(always)
+pub fn VdfEventIter.pos(it: VdfEventIter) -> u64 {
+    it.pos
+}
+
+/// Consume an optional conditional `[...]` directly from `(data, mut pos, opts)`.
+priv fn try_take_cond_at(data: [u8], mut pos: u64, opts: VdfOptions) -> Option<VdfSpan> fails { VdfError } {
+    if !opts.allow_conditionals {
+        return .None
+    }
+    let probe: u64 = pos
+    if lex_next_at(data, mut probe, opts)? is .Some(tok) {
+        if tok.kind == .Conditional {
+            pos = probe
+            return .Some(tok.span)
+        }
+    }
+    .None
+}
+
+priv fn next_directive_path_at(data: [u8], mut pos: u64, opts: VdfOptions) -> VdfSpan fails { VdfError } {
+    pos = skip_ws_and_comments_at(data, pos)
+    let n: u64 = data.len()
+    if pos >= n {
+        fail .InvalidDirective { offset: pos }
+    }
+    let b: u8 = data[pos]
+    if b == CH_QUOTE {
+        return scan_quoted_at(data, mut pos, false)?
+    }
+    if is_unquoted_delim(b, opts.allow_conditionals) {
+        fail .InvalidDirective { offset: pos }
+    }
+    scan_unquoted_at(data, mut pos, opts.allow_conditionals)
+}
+
+/// Advance the cursor to the next [[VdfEvent]], returning `.None` at clean EOF.
+pub fn VdfEventIter.next(mut it: VdfEventIter) -> Option<VdfEvent> from { it } fails { VdfError } {
+    if it.state == STATE_DONE {
+        return .None
+    }
+
+    let p: u64 = it.pos
+    let opts: VdfOptions = it.opts
+
+    if it.state == STATE_AFTER_ROOT {
+        let res: (u64, bool) = consume_trailing_at(it.data, p, opts)
+        p = res.0
+        if opts.allow_multi_root {
+            if res.1 {
+                it.pos = p
+                it.state = STATE_DONE
+                return .None
+            }
+            it.state = STATE_BEFORE_ROOT
+        } else {
+            it.pos = p
+            if !res.1 {
+                fail .TrailingContent { offset: p }
+            }
+            it.state = STATE_DONE
+            return .None
+        }
+    }
+
+    if it.state == STATE_BEFORE_ROOT {
+        let tok: VdfToken = match lex_next_at(it.data, mut p, opts)? {
+            .Some(t) => t,
+            .None => {
+                it.pos = p
+                fail .EmptyDocument
+            },
+        }
+        match tok.kind {
+            .DirectiveBase => {
+                let path: VdfSpan = next_directive_path_at(it.data, mut p, opts)?
+                it.pos = p
+                return .Some(.Directive { kind: .Base, path: path })
+            },
+            .DirectiveInclude => {
+                let path: VdfSpan = next_directive_path_at(it.data, mut p, opts)?
+                it.pos = p
+                return .Some(.Directive { kind: .Include, path: path })
+            },
+            .String => {
+                let cond_before: Option<VdfSpan> = try_take_cond_at(it.data, mut p, opts)?
+                let val_tok: VdfToken = match lex_next_at(it.data, mut p, opts)? {
+                    .Some(vt) => vt,
+                    .None => {
+                        it.pos = p
+                        fail .ExpectedValue { offset: p }
+                    },
+                }
+                match val_tok.kind {
+                    .OpenBrace => {
+                        if it.depth >= opts.max_depth {
+                            it.pos = p
+                            fail .MaxDepthExceeded { offset: val_tok.span.offset, limit: opts.max_depth }
+                        }
+                        it.pos = p
+                        it.depth += 1u64
+                        it.state = STATE_IN_OBJ
+                        return .Some(.BeginObj { key: tok.span, cond: cond_before })
+                    },
+                    .String => {
+                        let cond: Option<VdfSpan> = if cond_before.is_some() {
+                            cond_before
+                        } else {
+                            try_take_cond_at(it.data, mut p, opts)?
+                        }
+                        it.pos = p
+                        it.state = STATE_AFTER_ROOT
+                        return .Some(.StrPair { key: tok.span, value: val_tok.span, cond: cond })
+                    },
+                    _ => {
+                        it.pos = p
+                        fail .ExpectedValue { offset: val_tok.span.offset }
+                    },
+                }
+            },
+            .CloseBrace => {
+                it.pos = p
+                fail .UnexpectedCloseBrace { offset: tok.span.offset }
+            },
+            _ => {
+                it.pos = p
+                fail .ExpectedKey { offset: tok.span.offset }
+            },
+        }
+    }
+
+    // STATE_IN_OBJ (depth >= 1)
+    let tok: VdfToken = match lex_next_at(it.data, mut p, opts)? {
+        .Some(t) => t,
+        .None => {
+            it.pos = p
+            fail .UnclosedObject { depth: it.depth }
+        },
+    }
+
+    match tok.kind {
+        .CloseBrace => {
+            let cond: Option<VdfSpan> = try_take_cond_at(it.data, mut p, opts)?
+            it.pos = p
+            it.depth -= 1u64
+            if it.depth == 0u64 {
+                it.state = STATE_AFTER_ROOT
+            }
+            .Some(.EndObj { cond: cond })
+        },
+        .DirectiveInclude => {
+            let path: VdfSpan = next_directive_path_at(it.data, mut p, opts)?
+            it.pos = p
+            .Some(.Directive { kind: .Include, path: path })
+        },
+        .String => {
+            let cond_before: Option<VdfSpan> = try_take_cond_at(it.data, mut p, opts)?
+            let val_tok: VdfToken = match lex_next_at(it.data, mut p, opts)? {
+                .Some(vt) => vt,
+                .None => {
+                    it.pos = p
+                    fail .ExpectedValue { offset: p }
+                },
+            }
+            match val_tok.kind {
+                .OpenBrace => {
+                    if it.depth >= opts.max_depth {
+                        it.pos = p
+                        fail .MaxDepthExceeded { offset: val_tok.span.offset, limit: opts.max_depth }
+                    }
+                    it.pos = p
+                    it.depth += 1u64
+                    .Some(.BeginObj { key: tok.span, cond: cond_before })
+                },
+                .String => {
+                    let cond: Option<VdfSpan> = if cond_before.is_some() {
+                        cond_before
+                    } else {
+                        try_take_cond_at(it.data, mut p, opts)?
+                    }
+                    it.pos = p
+                    .Some(.StrPair { key: tok.span, value: val_tok.span, cond: cond })
+                },
+                _ => {
+                    it.pos = p
+                    fail .ExpectedValue { offset: val_tok.span.offset }
+                },
+            }
+        },
+        _ => {
+            it.pos = p
+            fail .ExpectedKey { offset: tok.span.offset }
+        },
+    }
+}

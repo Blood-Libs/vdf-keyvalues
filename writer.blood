@@ -1,0 +1,335 @@
+/// Canonical Valve Data Format (VDF / KeyValues v1 Text) writer.
+///
+/// Emits cleanly indented VDF text with exact escape handling (`\"`, `\\`, `\n`,
+/// `\r`, `\t`), `#base` / `#include` directives, optional Source conditionals, and
+/// full preservation of duplicate keys and entry order. Output is 100% readable by
+/// Rust `keyvalues-parser 0.2.4`.
+namespace vdf_keyvalues
+
+/// Formatting options for [[VdfWriter]] and [[to_vdf_string_with]].
+@derive(Copy, Eq)
+pub struct WriteOptions {
+    /// Escape `\n`, `\r`, `\t`, `\"`, `\\` inside quoted strings (default `true`).
+    /// When `false` (raw mode), strings containing `"` fail with `InvalidWriterState`.
+    pub escape_sequences: bool
+    /// Use tabs (`\t`) for indentation (default `true`, matching Valve VDF & `keyvalues-parser`).
+    pub indent_with_tabs: bool
+    /// Number of spaces per indent level when `indent_with_tabs` is `false` (default `4`).
+    pub indent_spaces: u64
+    /// Number of `\t` separators between a key and a string value (default `1`).
+    pub kv_separator_tabs: u64
+    /// Emit ` [$COND]` annotations when present on entries (default `true`).
+    pub emit_conditionals: bool
+}
+
+/// Default canonical VDF writer options (escaped strings, tab indentation, 1-tab KV separator).
+pub fn WriteOptions.default() -> WriteOptions {
+    WriteOptions {
+        escape_sequences: true,
+        indent_with_tabs: true,
+        indent_spaces: 4u64,
+        kv_separator_tabs: 1u64,
+        emit_conditionals: true,
+    }
+}
+
+/// Raw-string VDF writer preset (literal backslashes, rejects literal `"`).
+pub fn WriteOptions.raw() -> WriteOptions {
+    WriteOptions {
+        escape_sequences: false,
+        indent_with_tabs: true,
+        indent_spaces: 4u64,
+        kv_separator_tabs: 1u64,
+        emit_conditionals: true,
+    }
+}
+
+/// Streaming VDF text encoder.
+pub struct VdfWriter {
+    priv buf: std.bytes.Bytes
+    priv opts: WriteOptions
+    priv depth: u64
+    priv had_directives: bool
+    priv wrote_root: bool
+}
+
+/// Create a new [[VdfWriter]] with [[WriteOptions.default()]].
+pub fn VdfWriter.new() -> VdfWriter {
+    VdfWriter.with_options(WriteOptions.default())
+}
+
+/// Create a new [[VdfWriter]] with custom [[WriteOptions]].
+pub fn VdfWriter.with_options(opts: WriteOptions) -> VdfWriter {
+    VdfWriter {
+        buf: std.bytes.Bytes.new(),
+        opts: opts,
+        depth: 0u64,
+        had_directives: false,
+        wrote_root: false,
+    }
+}
+
+/// Create a new [[VdfWriter]] with preallocated byte capacity.
+pub fn VdfWriter.with_capacity(cap: u64, opts: WriteOptions) -> VdfWriter {
+    VdfWriter {
+        buf: std.bytes.Bytes.with_capacity(cap),
+        opts: opts,
+        depth: 0u64,
+        had_directives: false,
+        wrote_root: false,
+    }
+}
+
+priv fn push_indent(mut buf: std.bytes.Bytes, opts: WriteOptions, depth: u64) {
+    if opts.indent_with_tabs {
+        let i: u64 = 0u64
+        while i < depth {
+            buf.push_byte(9u8)
+            i += 1u64
+        }
+    } else {
+        let total: u64 = depth * opts.indent_spaces
+        let i: u64 = 0u64
+        while i < total {
+            buf.push_byte(32u8)
+            i += 1u64
+        }
+    }
+}
+
+priv fn push_quoted(mut buf: std.bytes.Bytes, s: [u8], escape: bool) fails { VdfError } {
+    buf.push_byte(34u8)
+    let n: u64 = s.len()
+    let i: u64 = 0u64
+    if escape {
+        while i < n {
+            let b: u8 = s[i]
+            match b {
+                10u8 => {
+                    buf.push_byte(92u8)
+                    buf.push_byte(110u8)
+                },
+                13u8 => {
+                    buf.push_byte(92u8)
+                    buf.push_byte(114u8)
+                },
+                9u8 => {
+                    buf.push_byte(92u8)
+                    buf.push_byte(116u8)
+                },
+                34u8 => {
+                    buf.push_byte(92u8)
+                    buf.push_byte(34u8)
+                },
+                92u8 => {
+                    buf.push_byte(92u8)
+                    buf.push_byte(92u8)
+                },
+                _ => buf.push_byte(b),
+            }
+            i += 1u64
+        }
+    } else {
+        while i < n {
+            if s[i] == 34u8 {
+                fail .InvalidWriterState
+            }
+            buf.push_byte(s[i])
+            i += 1u64
+        }
+    }
+    buf.push_byte(34u8)
+}
+
+priv fn push_cond_opt(mut buf: std.bytes.Bytes, opts: WriteOptions, cond: Option<str>) fails { VdfError } {
+    if !opts.emit_conditionals {
+        return
+    }
+    let .Some(c) = cond else { return }
+    let cb: [u8] = c
+    if cb.len() == 0u64 || slice_contains_byte(cb, 91u8) || slice_contains_byte(cb, 93u8) {
+        fail .InvalidWriterState
+    }
+    buf.push_byte(32u8)
+    buf.push_byte(91u8)
+    buf.push_bytes(cb)
+    buf.push_byte(93u8)
+}
+
+/// Emit a `#base "path"` or `#include "path"` directive before the root object.
+pub fn VdfWriter.write_directive(mut w: VdfWriter, kind: DirectiveKind, path: str) fails { VdfError } {
+    if w.wrote_root && w.depth == 0u64 {
+        fail .InvalidWriterState
+    }
+    let pb: [u8] = path
+    if slice_contains_byte(pb, 34u8) || slice_contains_byte(pb, 10u8) || slice_contains_byte(pb, 13u8) {
+        fail .InvalidWriterState
+    }
+    if w.depth > 0u64 {
+        push_indent(mut w.buf, w.opts, w.depth)
+    }
+    match kind {
+        .Base => w.buf.push_str("#base "),
+        .Include => w.buf.push_str("#include "),
+    }
+    push_quoted(mut w.buf, pb, false)?
+    w.buf.push_byte(10u8)
+    if w.depth == 0u64 {
+        w.had_directives = true
+    }
+}
+
+priv fn prepare_root_entry(mut w: VdfWriter) fails { VdfError } {
+    if w.depth == 0u64 {
+        if w.wrote_root {
+            fail .InvalidWriterState
+        }
+        if w.had_directives {
+            w.buf.push_byte(10u8)
+        }
+        w.wrote_root = true
+    }
+}
+
+/// Open a nested VDF object `key\n{\n` at the current indentation level.
+pub fn VdfWriter.begin_obj(mut w: VdfWriter, key: str) fails { VdfError } {
+    w.begin_obj_cond(key, .None)?
+}
+
+/// Open a nested VDF object with an optional Source conditional.
+pub fn VdfWriter.begin_obj_cond(mut w: VdfWriter, key: str, cond: Option<str>) fails { VdfError } {
+    prepare_root_entry(mut w)?
+    if w.depth >= MAX_DEPTH {
+        fail .MaxDepthExceeded { offset: w.buf.len(), limit: MAX_DEPTH }
+    }
+    push_indent(mut w.buf, w.opts, w.depth)
+    let kb: [u8] = key
+    push_quoted(mut w.buf, kb, w.opts.escape_sequences)?
+    push_cond_opt(mut w.buf, w.opts, cond)?
+    w.buf.push_byte(10u8)
+    push_indent(mut w.buf, w.opts, w.depth)
+    w.buf.push_byte(123u8)
+    w.buf.push_byte(10u8)
+    w.depth += 1u64
+}
+
+/// Write a string key-value pair `"key"\t"value"\n` at the current indentation level.
+pub fn VdfWriter.write_str_pair(mut w: VdfWriter, key: str, value: str) fails { VdfError } {
+    w.write_str_pair_cond(key, value, .None)?
+}
+
+/// Write a string key-value pair with an optional Source conditional.
+pub fn VdfWriter.write_str_pair_cond(
+    mut w: VdfWriter,
+    key: str,
+    value: str,
+    cond: Option<str>,
+) fails { VdfError } {
+    prepare_root_entry(mut w)?
+    push_indent(mut w.buf, w.opts, w.depth)
+    let kb: [u8] = key
+    let vb: [u8] = value
+    push_quoted(mut w.buf, kb, w.opts.escape_sequences)?
+    let sep_n: u64 = if w.opts.kv_separator_tabs == 0u64 { 1u64 } else { w.opts.kv_separator_tabs }
+    let si: u64 = 0u64
+    while si < sep_n {
+        w.buf.push_byte(9u8)
+        si += 1u64
+    }
+    push_quoted(mut w.buf, vb, w.opts.escape_sequences)?
+    push_cond_opt(mut w.buf, w.opts, cond)?
+    w.buf.push_byte(10u8)
+}
+
+/// Close the current open VDF object with `}\n`.
+pub fn VdfWriter.end_obj(mut w: VdfWriter) fails { VdfError } {
+    if w.depth == 0u64 {
+        fail .InvalidWriterState
+    }
+    w.depth -= 1u64
+    push_indent(mut w.buf, w.opts, w.depth)
+    w.buf.push_byte(125u8)
+    w.buf.push_byte(10u8)
+}
+
+/// Finalize and return the encoded VDF text as `Vec<u8>`.
+pub fn VdfWriter.finish_bytes(move w: VdfWriter) -> Vec<u8> fails { VdfError } {
+    if w.depth != 0u64 || !w.wrote_root {
+        fail .InvalidWriterState
+    }
+    std.bytes.Bytes.into_vec(move w.buf)
+}
+
+/// Finalize and return the encoded VDF text as an owned UTF-8 `str`.
+pub fn VdfWriter.finish_str(move w: VdfWriter) -> str fails { VdfError } {
+    if w.depth != 0u64 || !w.wrote_root {
+        fail .InvalidWriterState
+    }
+    w.buf.to_str() catch { std.Malformed { at } => fail .InvalidUtf8 { offset: at } }
+}
+
+// ---------------------------------------------------------------------------
+// AST Serialization Helpers
+// ---------------------------------------------------------------------------
+
+priv fn write_entry_rec(
+    mut w: VdfWriter,
+    key: str,
+    val: VdfValue,
+    cond: Option<str>,
+    depth: u64,
+) fails { VdfError } {
+    match val {
+        .Str(s) => w.write_str_pair_cond(key, s, cond)?,
+        .Obj(obj) => {
+            if depth >= MAX_DEPTH {
+                fail .MaxDepthExceeded { offset: w.buf.len(), limit: MAX_DEPTH }
+            }
+            w.begin_obj_cond(key, cond)?
+            let n: u64 = obj.entries.len()
+            let i: u64 = 0u64
+            while i < n {
+                write_entry_rec(
+                    mut w,
+                    obj.entries[i].key,
+                    obj.entries[i].value,
+                    obj.entries[i].cond,
+                    depth + 1u64,
+                )?
+                i += 1u64
+            }
+            w.end_obj()?
+        },
+    }
+}
+
+/// Serialize a [[VdfDoc]] to canonical VDF text using [[WriteOptions.default()]].
+pub fn to_vdf_string(doc: VdfDoc) -> str fails { VdfError } {
+    to_vdf_string_with(doc, WriteOptions.default())?
+}
+
+/// Serialize a [[VdfDoc]] to VDF text with custom [[WriteOptions]].
+pub fn to_vdf_string_with(doc: VdfDoc, opts: WriteOptions) -> str fails { VdfError } {
+    let w: VdfWriter = VdfWriter.with_options(opts)
+    let dn: u64 = doc.directives.len()
+    let di: u64 = 0u64
+    while di < dn {
+        w.write_directive(doc.directives[di].kind, doc.directives[di].path)?
+        di += 1u64
+    }
+    write_entry_rec(mut w, doc.key, doc.value, doc.cond, 0u64)?
+    w.finish_str()?
+}
+
+/// Serialize a [[VdfDoc]] to UTF-8 VDF text bytes using [[WriteOptions.default()]].
+pub fn to_vdf_bytes(doc: VdfDoc) -> Vec<u8> fails { VdfError } {
+    let w: VdfWriter = VdfWriter.new()
+    let dn: u64 = doc.directives.len()
+    let di: u64 = 0u64
+    while di < dn {
+        w.write_directive(doc.directives[di].kind, doc.directives[di].path)?
+        di += 1u64
+    }
+    write_entry_rec(mut w, doc.key, doc.value, doc.cond, 0u64)?
+    w.finish_bytes()?
+}

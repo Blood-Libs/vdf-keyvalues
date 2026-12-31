@@ -1,0 +1,306 @@
+/// Comprehensive unit tests for Steam Binary VDF (`BinaryVdfIter` and `BinaryVdfWriter`)
+/// covering all 9 wire tags (`0x00`..`0x08`), Steam `shortcuts.vdf` & `appinfo.vdf`
+/// layouts, UTF-16LE WideString decoding/encoding, depth bounds, and malformed input errors.
+namespace vdf_keyvalues
+
+test "binary_all_9_tags_roundtrip" {
+    let w: BinaryVdfWriter = BinaryVdfWriter.new()
+    w.begin_map(b"root")?
+    w.write_str(b"name", b"Half-Life 2")?
+    w.write_int32(b"appid", 220i32)?
+    w.write_int32(b"neg", -42i32)?
+    w.write_float32(b"scale", 1.5f32)?
+    w.write_float32_bits(b"neg_zero", 0x8000_0000u32)?
+    w.write_pointer(b"ptr", 0xDEAD_BEEFu32)?
+
+    let wide_src: str = "Steam 日本語 🎮"
+    let wide_bytes: Vec<u8> = encode_wide_string(wide_src)
+    w.write_wide_string(b"title_w", wide_bytes.view_of())?
+
+    let col: BinaryColor = BinaryColor { r: 255u8, g: 128u8, b: 64u8, a: 255u8 }
+    assert BinaryColor.from_u32_le(col.to_u32_le()) == col
+    w.write_color(b"tint", col)?
+
+    w.write_uint64(b"size64", 0x0123_4567_89AB_CDEFu64)?
+
+    w.begin_map(b"nested")?
+    w.write_str(b"empty_str", b"")?
+    w.write_uint64(b"max_u64", std.u64.MAX)?
+    w.end_map()?
+
+    w.end_map()?
+    let raw: Vec<u8> = w.finish()?
+
+    let it: BinaryVdfIter = BinaryVdfIter.new(raw.view_of())
+    let count: u64 = 0u64
+    let saw_wide: bool = false
+    let saw_color: bool = false
+    let saw_u64: bool = false
+    let saw_neg_zero: bool = false
+    let saw_ptr: bool = false
+
+    loop {
+        let .Some(ev) = it.next()? else { break }
+        count += 1u64
+        match ev {
+            .BeginMap { key } => {
+                assert slice_eq(key, b"root") || slice_eq(key, b"nested")
+            },
+            .Str { key, value } => {
+                if slice_eq(key, b"name") {
+                    assert slice_eq(value, b"Half-Life 2")
+                } else {
+                    assert slice_eq(key, b"empty_str") && value.len() == 0u64
+                }
+            },
+            .Int32 { key, value } => {
+                if slice_eq(key, b"appid") {
+                    assert value == 220i32
+                } else {
+                    assert slice_eq(key, b"neg") && value == -42i32
+                }
+            },
+            .Float32 { key, bits, value } => {
+                if slice_eq(key, b"scale") {
+                    assert value == 1.5f32
+                } else {
+                    assert slice_eq(key, b"neg_zero") && bits == 0x8000_0000u32
+                    saw_neg_zero = true
+                }
+            },
+            .Pointer { key, value } => {
+                assert slice_eq(key, b"ptr") && value == 0xDEAD_BEEFu32
+                saw_ptr = true
+            },
+            .WideString { key, utf16le } => {
+                assert slice_eq(key, b"title_w")
+                let decoded: str = decode_wide_string(utf16le)?
+                assert decoded == wide_src
+                saw_wide = true
+            },
+            .Color { key, color } => {
+                assert slice_eq(key, b"tint") && color == col
+                saw_color = true
+            },
+            .Uint64 { key, value } => {
+                if slice_eq(key, b"size64") {
+                    assert value == 0x0123_4567_89AB_CDEFu64
+                    saw_u64 = true
+                } else {
+                    assert slice_eq(key, b"max_u64") && value == std.u64.MAX
+                }
+            },
+            .EndMap => {},
+        }
+    }
+
+    assert count == 15u64
+    assert it.depth() == 0u64
+    assert it.remaining() == 0u64
+    assert saw_wide && saw_color && saw_u64 && saw_neg_zero && saw_ptr
+}
+
+test "binary_steam_shortcuts_double_end_and_strict_mode" {
+    let w: BinaryVdfWriter = BinaryVdfWriter.new()
+    w.begin_map(b"shortcuts")?
+    w.begin_map(b"0")?
+    w.write_int32(b"appid", -101234567i32)?
+    w.write_str(b"AppName", b"Non-Steam Game")?
+    w.write_str(b"Exe", b"\"/usr/bin/game\"")?
+    w.write_int32(b"IsHidden", 0i32)?
+    w.begin_map(b"tags")?
+    w.write_str(b"0", b"favorite")?
+    w.end_map()?
+    w.end_map()?
+    w.end_map()?
+    w.write_trailing_end()?
+    let raw: Vec<u8> = w.finish()?
+
+    // Default iterator accepts Steam shortcuts.vdf trailing 0x08
+    let it: BinaryVdfIter = BinaryVdfIter.new(raw.view_of())
+    let events: u64 = 0u64
+    loop {
+        let .Some(_) = it.next()? else { break }
+        events += 1u64
+    }
+    assert events == 11u64
+    assert it.remaining() == 0u64
+
+    // Strict mode (allow_trailing_end = false) rejects the extra 0x08
+    let r_strict: Result<u64, VdfError> = try drain_binary(raw.view_of(), MAX_DEPTH, false)
+    assert r_strict is .Err(.UnexpectedBinaryEnd { .. })
+}
+
+priv fn drain_binary(buf: [u8], max_depth: u64, allow_trailing: bool) -> u64 fails { VdfError } {
+    let it: BinaryVdfIter = BinaryVdfIter.with_options(buf, max_depth, allow_trailing)
+    let cnt: u64 = 0u64
+    loop {
+        let .Some(_) = it.next()? else { break }
+        cnt += 1u64
+    }
+    cnt
+}
+
+test "binary_depth_limit_64_pass_65_fail" {
+    let w: BinaryVdfWriter = BinaryVdfWriter.new()
+    let i: u64 = 0u64
+    while i < 64u64 {
+        w.begin_map(b"m")?
+        i += 1u64
+    }
+    w.write_int32(b"ok", 1i32)?
+    let j: u64 = 0u64
+    while j < 64u64 {
+        w.end_map()?
+        j += 1u64
+    }
+    let ok_raw: Vec<u8> = w.finish()?
+    let it: BinaryVdfIter = BinaryVdfIter.new(ok_raw.view_of())
+    let max_seen: u64 = 0u64
+    loop {
+        let .Some(_) = it.next()? else { break }
+        if it.depth() > max_seen {
+            max_seen = it.depth()
+        }
+    }
+    assert max_seen == 64u64
+
+    // Manually construct depth 65 buffer
+    let deep: std.bytes.Bytes = std.bytes.Bytes.new()
+    let k: u64 = 0u64
+    while k < 65u64 {
+        deep.push_byte(BIN_TAG_MAP)
+        deep.push_byte(97u8)
+        deep.push_byte(0u8)
+        k += 1u64
+    }
+    let m: u64 = 0u64
+    while m < 65u64 {
+        deep.push_byte(BIN_TAG_END)
+        m += 1u64
+    }
+    let r_deep: Result<u64, VdfError> = try drain_binary(deep.view_of(), MAX_DEPTH, true)
+    let hit_limit: bool = match r_deep {
+        .Err(.MaxDepthExceeded { limit, .. }) => limit == MAX_DEPTH,
+        _ => false,
+    }
+    assert hit_limit
+}
+
+priv fn wr_nul_case() -> Vec<u8> fails { VdfError } {
+    let w: BinaryVdfWriter = BinaryVdfWriter.new()
+    w.write_str(b"a\0b", b"v")?
+    w.finish()?
+}
+
+priv fn wr_odd_wide_case() -> Vec<u8> fails { VdfError } {
+    let w: BinaryVdfWriter = BinaryVdfWriter.new()
+    w.write_wide_string(b"w", [65u8, 0u8, 66u8])?
+    w.finish()?
+}
+
+priv fn wr_unbalanced_end_case() -> Vec<u8> fails { VdfError } {
+    let w: BinaryVdfWriter = BinaryVdfWriter.new()
+    w.end_map()?
+    w.finish()?
+}
+
+test "binary_corruptions_and_truncations_zero_traps" {
+    assert (try drain_binary([], MAX_DEPTH, true)) is .Err(.EmptyDocument)
+
+    let r_tag: Result<u64, VdfError> = try drain_binary([0x09u8, 97u8, 0u8], MAX_DEPTH, true)
+    let e_tag: bool = match r_tag {
+        .Err(.UnknownBinaryTag { tag, .. }) => tag == 0x09u8,
+        _ => false,
+    }
+    assert e_tag
+
+    assert (try drain_binary([BIN_TAG_STRING, 97u8, 98u8], MAX_DEPTH, true)) is .Err(.UnterminatedCString { .. })
+    assert (try drain_binary([BIN_TAG_STRING, 97u8, 0u8, 120u8], MAX_DEPTH, true)) is .Err(.UnterminatedCString { .. })
+
+    let r_i32: Result<u64, VdfError> = try drain_binary([BIN_TAG_INT32, 97u8, 0u8, 1u8, 2u8, 3u8], MAX_DEPTH, true)
+    let e_i32: bool = match r_i32 {
+        .Err(.TruncatedBinary { needed, available, .. }) => needed == 4u64 && available == 3u64,
+        _ => false,
+    }
+    assert e_i32
+
+    let r_u64: Result<u64, VdfError> = try drain_binary(
+        [BIN_TAG_UINT64, 97u8, 0u8, 1u8, 2u8, 3u8, 4u8, 5u8],
+        MAX_DEPTH,
+        true,
+    )
+    let e_u64: bool = match r_u64 {
+        .Err(.TruncatedBinary { needed, available, .. }) => needed == 8u64 && available == 5u64,
+        _ => false,
+    }
+    assert e_u64
+
+    assert (try drain_binary([BIN_TAG_WIDESTRING, 97u8, 0u8, 65u8, 0u8, 66u8], MAX_DEPTH, true)) is .Err(.UnterminatedWideString { .. })
+
+    let r_unc: Result<u64, VdfError> = try drain_binary([BIN_TAG_MAP, 97u8, 0u8], MAX_DEPTH, true)
+    let e_unc: bool = match r_unc {
+        .Err(.UnclosedObject { depth }) => depth == 1u64,
+        _ => false,
+    }
+    assert e_unc
+
+    assert (try drain_binary([BIN_TAG_MAP, 97u8, 0u8, BIN_TAG_END, BIN_TAG_END, 0x01u8], MAX_DEPTH, true)) is .Err(.UnexpectedBinaryEnd { .. })
+    assert (try wr_nul_case()) is .Err(.InvalidWriterState)
+    assert (try wr_odd_wide_case()) is .Err(.InvalidWriterState)
+    assert (try wr_unbalanced_end_case()) is .Err(.InvalidWriterState)
+}
+
+test "binary_appinfo_payload_and_wide_string_edge_cases" {
+    let w: BinaryVdfWriter = BinaryVdfWriter.with_capacity(256u64)
+    w.begin_map(b"appinfo")?
+    w.write_int32(b"appid", 730i32)?
+    w.begin_map(b"common")?
+    w.write_str(b"name", b"Counter-Strike 2")?
+    w.write_str(b"type", b"Game")?
+    w.write_str(b"oslist", b"windows,linux")?
+    w.end_map()?
+    w.begin_map(b"depots")?
+    w.begin_map(b"2347770")?
+    w.write_uint64(b"maxsize", 36100123456u64)?
+    w.end_map()?
+    w.begin_map(b"branches")?
+    w.begin_map(b"public")?
+    w.write_int32(b"buildid", 16012345i32)?
+    w.write_uint64(b"timeupdated", 1735600000u64)?
+    w.end_map()?
+    w.end_map()?
+    w.end_map()?
+    w.end_map()?
+    let raw: Vec<u8> = w.finish()?
+
+    let it: BinaryVdfIter = BinaryVdfIter.new(raw.view_of())
+    let maps: u64 = 0u64
+    let ends: u64 = 0u64
+    let found_build: i32 = 0i32
+    loop {
+        let .Some(ev) = it.next()? else { break }
+        match ev {
+            .BeginMap { .. } => { maps += 1u64 },
+            .EndMap => { ends += 1u64 },
+            .Int32 { key, value } => {
+                if slice_eq(key, b"buildid") {
+                    found_build = value
+                }
+            },
+            _ => {},
+        }
+    }
+    assert maps == 6u64
+    assert ends == 6u64
+    assert found_build == 16012345i32
+
+    // WideString odd length & lone surrogate errors
+    assert (try decode_wide_string([65u8, 0u8, 66u8])) is .Err(.UnterminatedWideString { .. })
+    // Lone high surrogate 0xD800
+    assert (try decode_wide_string([0x00u8, 0xD8u8])) is .Err(.InvalidUtf8 { .. })
+    // Lone low surrogate 0xDC00
+    assert (try decode_wide_string([0x00u8, 0xDCu8])) is .Err(.InvalidUtf8 { .. })
+    // High surrogate followed by non-low surrogate
+    assert (try decode_wide_string([0x00u8, 0xD8u8, 0x41u8, 0x00u8])) is .Err(.InvalidUtf8 { .. })
+}

@@ -1,0 +1,420 @@
+/// Zero-allocation `@budget(max_heap_allocs: 0)` proofs across `VdfEventIter`,
+/// `VdfTokenIter`, `eval_conditional`, and `BinaryVdfIter`, plus `std.Tape`
+/// round-trip property suites and zero-trap fuzzers on arbitrary bytes.
+namespace vdf_keyvalues
+
+// ---------------------------------------------------------------------------
+// 1. @budget(max_heap_allocs: 0) Proofs
+// ---------------------------------------------------------------------------
+
+@overflow(wrap)
+priv fn fold_slice(acc0: u64, bs: [u8]) -> u64 {
+    let acc: u64 = acc0
+    let i: u64 = 0u64
+    let n: u64 = bs.len()
+    while i < n {
+        acc = (acc * 131u64) ^ bs[i].to_u64()
+        i += 1u64
+    }
+    acc
+}
+
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+priv fn zero_alloc_text_stream_walk(buf: [u8], defines: [str]) -> u64 fails { VdfError } {
+    let it: VdfEventIter = VdfEventIter.new(buf)
+    let scratch: [u8; 512] = [0u8; 512]
+    let acc: u64 = 0x1234_5678u64
+    let events: u64 = 0u64
+
+    loop {
+        let .Some(ev) = it.next()? else { break }
+        events += 1u64
+        match ev {
+            .Directive { kind, path } => {
+                acc = acc ^ (if kind == .Base { 1u64 } else { 2u64 })
+                acc = fold_slice(acc, path.raw)
+            },
+            .BeginObj { key, cond } => {
+                let kn: u64 = key.decode_into(mut scratch)?
+                acc = fold_slice(acc ^ 11u64, scratch[0u64..kn])
+                if cond is .Some(csp) {
+                    let keep: bool = eval_conditional(csp.raw, defines)?
+                    acc = acc ^ (if keep { 0xAAu64 } else { 0x55u64 })
+                }
+            },
+            .StrPair { key, value, cond } => {
+                let kn: u64 = key.decode_into(mut scratch)?
+                acc = fold_slice(acc ^ 22u64, scratch[0u64..kn])
+                let vn: u64 = value.decode_into(mut scratch)?
+                acc = fold_slice(acc ^ 33u64, scratch[0u64..vn])
+                if cond is .Some(csp) {
+                    let keep: bool = eval_conditional(csp.raw, defines)?
+                    acc = acc ^ (if keep { 0xCCu64 } else { 0x33u64 })
+                }
+            },
+            .EndObj { cond } => {
+                acc = acc ^ 44u64
+                if cond is .Some(csp) {
+                    let _ = eval_conditional(csp.raw, defines)?
+                }
+            },
+        }
+    }
+    acc ^ events
+}
+
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+priv fn zero_alloc_token_walk(buf: [u8]) -> u64 fails { VdfError } {
+    let it: VdfTokenIter = VdfTokenIter.new(buf)
+    let count: u64 = 0u64
+    let acc: u64 = 0u64
+    loop {
+        let .Some(tok) = it.next()? else { break }
+        count += 1u64
+        acc = fold_slice(acc ^ count, tok.span.raw)
+    }
+    acc ^ count
+}
+
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+priv fn zero_alloc_binary_walk(buf: [u8]) -> u64 fails { VdfError } {
+    let it: BinaryVdfIter = BinaryVdfIter.new(buf)
+    let acc: u64 = 0x55AA_1122u64
+    let count: u64 = 0u64
+    loop {
+        let .Some(ev) = it.next()? else { break }
+        count += 1u64
+        match ev {
+            .BeginMap { key } => {
+                acc = fold_slice(acc ^ 1u64, key)
+            },
+            .Str { key, value } => {
+                acc = fold_slice(acc ^ 2u64, key)
+                acc = fold_slice(acc, value)
+            },
+            .Int32 { key, value } => {
+                acc = fold_slice(acc ^ 3u64, key) ^ value.to_u64()
+            },
+            .Float32 { key, bits, .. } => {
+                acc = fold_slice(acc ^ 4u64, key) ^ bits.to_u64()
+            },
+            .Pointer { key, value } => {
+                acc = fold_slice(acc ^ 5u64, key) ^ value.to_u64()
+            },
+            .WideString { key, utf16le } => {
+                acc = fold_slice(acc ^ 6u64, key)
+                acc = fold_slice(acc, utf16le)
+            },
+            .Color { key, color } => {
+                acc = fold_slice(acc ^ 7u64, key) ^ color.to_u32_le().to_u64()
+            },
+            .Uint64 { key, value } => {
+                acc = fold_slice(acc ^ 8u64, key) ^ value
+            },
+            .EndMap => {
+                acc = acc ^ 9u64
+            },
+        }
+    }
+    acc ^ count
+}
+
+test "budget_zero_alloc_text_vdf_event_stream_and_tokens" {
+    let sample: str = """
+#base "common\\defaults.vdf"
+// Zero-alloc proof fixture with escapes, duplicates, and conditionals
+"LibraryFolders"
+{
+	"0"
+	{
+		"path"		"C:\\\\Program Files (x86)\\\\Steam"
+		"label"		"Drive \\\"Primary\\\"\\nLine\\tTwo"
+		"tag"		"ssd" [!$$OSX && $$WINDOWS]
+		"tag"		"nvme" [$$WINDOWS || $$LINUX]
+		"apps"
+		{
+			"730"		"39214811234"
+			"440"		"24123456789"
+		}
+	}
+}
+"""
+    let bs: [u8] = sample
+    let defs: [str; 2] = ["WINDOWS", "WIN32"]
+    let s1: u64 = zero_alloc_text_stream_walk(bs, defs)?
+    let s2: u64 = zero_alloc_token_walk(bs)?
+    assert s1 != 0u64
+    assert s2 != 0u64
+}
+
+test "budget_zero_alloc_binary_vdf_stream" {
+    let w: BinaryVdfWriter = BinaryVdfWriter.new()
+    w.begin_map(b"appinfo")?
+    w.write_str(b"name", b"Portal 2")?
+    w.write_int32(b"appid", 620i32)?
+    w.write_float32(b"rating", 9.8f32)?
+    w.write_pointer(b"handle", 0x1020_3040u32)?
+    w.write_wide_string(b"wide", [80u8, 0u8, 50u8, 0u8])?
+    w.write_color(b"accent", BinaryColor { r: 10u8, g: 160u8, b: 240u8, a: 255u8 })?
+    w.write_uint64(b"buildid", 15987654321u64)?
+    w.begin_map(b"depots")?
+    w.write_str(b"621", b"main_depot")?
+    w.end_map()?
+    w.end_map()?
+    w.write_trailing_end()?
+    let raw: Vec<u8> = w.finish()?
+
+    let score: u64 = zero_alloc_binary_walk(raw.view_of())?
+    assert score != 0u64
+}
+
+// ---------------------------------------------------------------------------
+// 2. std.Tape Round-Trip Property & Zero-Trap Fuzz Tests
+// ---------------------------------------------------------------------------
+
+priv fn draw_vdf_str(mut t: std.Tape, max_len: u64) -> str {
+    let n: u64 = t.pick(max_len + 1u64)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0u64
+    while i < n {
+        let kind: u64 = t.pick(16u64)
+        let ch: u8 = match kind {
+            0u64 => 34u8,  // "
+            1u64 => 92u8,  // \
+            2u64 => 10u8,  // \n
+            3u64 => 13u8,  // \r
+            4u64 => 9u8,   // \t
+            5u64 => 32u8,  // space
+            6u64 => 123u8, // {
+            7u64 => 125u8, // }
+            _ => (97u64 + t.pick(26u64)).to_u8(),
+        }
+        out.push_byte(ch)
+        i += 1u64
+    }
+    out.to_str() catch { std.Malformed { .. } => "fallback" }
+}
+
+priv fn draw_key(mut t: std.Tape) -> str {
+    // Small key universe to intentionally generate duplicate keys!
+    let pool: [str; 6] = ["alpha", "beta", "item", "path\\dir", "k\"q", "dup"]
+    pool[t.pick(6u64)].clone()
+}
+
+priv fn draw_obj(mut t: std.Tape, depth: u64) -> VdfObj {
+    let count: u64 = t.pick(5u64)
+    let obj: VdfObj = VdfObj.with_capacity(count)
+    let i: u64 = 0u64
+    while i < count {
+        let k: str = draw_key(mut t)
+        if depth < 3u64 && t.pick(3u64) == 0u64 {
+            let child: VdfObj = draw_obj(mut t, depth + 1u64)
+            obj.push_obj(move k, move child)
+        } else {
+            let v: str = draw_vdf_str(mut t, 24u64)
+            obj.push_str(move k, move v)
+        }
+        i += 1u64
+    }
+    obj
+}
+
+test "prop_text_vdf_roundtrip" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0u64..12u64 {
+        let dirs: Vec<VdfDirective> = []
+        let n_dir: u64 = t.pick(3u64)
+        let di: u64 = 0u64
+        while di < n_dir {
+            let kind: DirectiveKind = if t.pick(2u64) == 0u64 { .Base } else { .Include }
+            dirs.push(VdfDirective { kind: kind, path: "dir\\base_file.vdf" })
+            di += 1u64
+        }
+        let root_obj: VdfObj = draw_obj(mut t, 0u64)
+        let doc: VdfDoc = VdfDoc {
+            directives: move dirs,
+            key: draw_key(mut t),
+            value: .Obj(move root_obj),
+            cond: .None,
+        }
+        let encoded: str = to_vdf_string(doc)?
+        let reparsed: VdfDoc = parse_str(encoded)?
+        assert reparsed == doc
+
+        // Also verify zero-alloc event cursor walks the rendered text cleanly
+        let bs: [u8] = encoded
+        let _ = zero_alloc_text_stream_walk(bs, [])?
+    }
+}
+
+priv fn draw_cstr_bytes(mut t: std.Tape, max_len: u64) -> Vec<u8> {
+    let n: u64 = 1u64 + t.pick(max_len)
+    let out: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    while i < n {
+        // Non-zero bytes 1..=255
+        out.push((1u64 + t.pick(255u64)).to_u8())
+        i += 1u64
+    }
+    out
+}
+
+test "prop_binary_vdf_roundtrip" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0u64..12u64 {
+        let w: BinaryVdfWriter = BinaryVdfWriter.new()
+        w.begin_map(b"root")?
+        let n_entries: u64 = 1u64 + t.pick(12u64)
+        let expected_leaves: u64 = 0u64
+        let i: u64 = 0u64
+        while i < n_entries {
+            let key: Vec<u8> = draw_cstr_bytes(mut t, 10u64)
+            let tag_pick: u64 = t.pick(7u64)
+            match tag_pick {
+                0u64 => {
+                    let val: Vec<u8> = draw_cstr_bytes(mut t, 16u64)
+                    w.write_str(key.view_of(), val.view_of())?
+                },
+                1u64 => {
+                    w.write_int32(key.view_of(), t.pick(1_000_000u64).to_i32() - 500_000i32)?
+                },
+                2u64 => {
+                    w.write_float32_bits(key.view_of(), t.pick(0xFFFF_FFFFu64).to_u32())?
+                },
+                3u64 => {
+                    w.write_pointer(key.view_of(), t.pick(0xFFFF_FFFFu64).to_u32())?
+                },
+                4u64 => {
+                    let wide: Vec<u8> = encode_wide_string("ab")
+                    w.write_wide_string(key.view_of(), wide.view_of())?
+                },
+                5u64 => {
+                    let c: BinaryColor = BinaryColor {
+                        r: t.pick(256u64).to_u8(),
+                        g: t.pick(256u64).to_u8(),
+                        b: t.pick(256u64).to_u8(),
+                        a: t.pick(256u64).to_u8(),
+                    }
+                    w.write_color(key.view_of(), c)?
+                },
+                _ => {
+                    let hi: u64 = t.pick(0xFFFF_FFFFu64)
+                    let lo: u64 = t.pick(0xFFFF_FFFFu64)
+                    w.write_uint64(key.view_of(), (hi << 32u64) | lo)?
+                },
+            }
+            expected_leaves += 1u64
+            i += 1u64
+        }
+        w.end_map()?
+        if t.pick(2u64) == 0u64 {
+            w.write_trailing_end()?
+        }
+        let raw: Vec<u8> = w.finish()?
+
+        let it: BinaryVdfIter = BinaryVdfIter.new(raw.view_of())
+        let seen_events: u64 = 0u64
+        loop {
+            let .Some(_) = it.next()? else { break }
+            seen_events += 1u64
+        }
+        assert seen_events == expected_leaves + 2u64
+        assert zero_alloc_binary_walk(raw.view_of())? != 0u64
+    }
+}
+
+priv fn fuzz_try_text(buf: [u8]) -> u64 {
+    let it: VdfEventIter = VdfEventIter.new(buf)
+    let cnt: u64 = 0u64
+    loop {
+        let ev_opt: Option<VdfEvent> = it.next() catch {
+            VdfError.EmptyDocument
+            | VdfError.UnexpectedEof { .. }
+            | VdfError.UnterminatedString { .. }
+            | VdfError.InvalidEscape { .. }
+            | VdfError.UnexpectedToken { .. }
+            | VdfError.UnexpectedCloseBrace { .. }
+            | VdfError.UnclosedObject { .. }
+            | VdfError.MaxDepthExceeded { .. }
+            | VdfError.ExpectedKey { .. }
+            | VdfError.ExpectedValue { .. }
+            | VdfError.TrailingContent { .. }
+            | VdfError.InvalidConditional { .. }
+            | VdfError.InvalidDirective { .. }
+            | VdfError.InvalidUtf8 { .. }
+            | VdfError.BufferTooSmall { .. }
+            | VdfError.UnknownBinaryTag { .. }
+            | VdfError.UnterminatedCString { .. }
+            | VdfError.UnterminatedWideString { .. }
+            | VdfError.TruncatedBinary { .. }
+            | VdfError.UnexpectedBinaryEnd { .. }
+            | VdfError.InvalidWriterState => return cnt,
+        }
+        let .Some(_) = ev_opt else { break }
+        cnt += 1u64
+    }
+    cnt
+}
+
+priv fn fuzz_try_binary(buf: [u8]) -> u64 {
+    let it: BinaryVdfIter = BinaryVdfIter.new(buf)
+    let cnt: u64 = 0u64
+    loop {
+        let ev_opt: Option<BinaryVdfEvent> = it.next() catch {
+            VdfError.EmptyDocument
+            | VdfError.UnexpectedEof { .. }
+            | VdfError.UnterminatedString { .. }
+            | VdfError.InvalidEscape { .. }
+            | VdfError.UnexpectedToken { .. }
+            | VdfError.UnexpectedCloseBrace { .. }
+            | VdfError.UnclosedObject { .. }
+            | VdfError.MaxDepthExceeded { .. }
+            | VdfError.ExpectedKey { .. }
+            | VdfError.ExpectedValue { .. }
+            | VdfError.TrailingContent { .. }
+            | VdfError.InvalidConditional { .. }
+            | VdfError.InvalidDirective { .. }
+            | VdfError.InvalidUtf8 { .. }
+            | VdfError.BufferTooSmall { .. }
+            | VdfError.UnknownBinaryTag { .. }
+            | VdfError.UnterminatedCString { .. }
+            | VdfError.UnterminatedWideString { .. }
+            | VdfError.TruncatedBinary { .. }
+            | VdfError.UnexpectedBinaryEnd { .. }
+            | VdfError.InvalidWriterState => return cnt,
+        }
+        let .Some(_) = ev_opt else { break }
+        cnt += 1u64
+    }
+    cnt
+}
+
+test "fuzz_text_and_binary_zero_traps" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let vdf_alphabet: [u8; 20] = [
+        34u8, 92u8, 123u8, 125u8, 91u8, 93u8, 47u8, 35u8, 36u8, 33u8,
+        38u8, 124u8, 32u8, 9u8, 10u8, 0u8, 97u8, 98u8, 110u8, 116u8,
+    ]
+    let ran: u64 = 0u64
+    for _ in 0u64..40u64 {
+        let len: u64 = t.pick(96u64)
+        let buf: Vec<u8> = Vec.with_capacity<u8>(len)
+        let use_vdf_alpha: bool = t.pick(2u64) == 0u64
+        let i: u64 = 0u64
+        while i < len {
+            if use_vdf_alpha {
+                buf.push(vdf_alphabet[t.pick(20u64)])
+            } else {
+                buf.push(t.pick(256u64).to_u8())
+            }
+            i += 1u64
+        }
+        let _ = fuzz_try_text(buf.view_of())
+        let _ = fuzz_try_binary(buf.view_of())
+        ran += 1u64
+    }
+    assert ran == 40u64
+}

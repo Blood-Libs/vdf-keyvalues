@@ -1,0 +1,388 @@
+/// Zero-allocation error taxonomy (`VdfError`), ASCII/slice helpers, escape
+/// decoding (`unescape_len`, `unescape_into`, `unescape_to_str`), and Source
+/// engine conditional expression evaluation (`eval_conditional`).
+///
+/// Every error variant is `@derive(Copy, Eq, Show)` so zero-allocation readers
+/// and `@budget(max_heap_allocs: 0)` callers stay heap-free on both success
+/// and failure paths.
+namespace vdf_keyvalues
+
+/// Default maximum object nesting depth for both Text VDF and Binary VDF.
+pub const MAX_DEPTH: u64 = 64u64
+
+/// Maximum parenthesis nesting depth for Source conditional expressions.
+priv const MAX_COND_DEPTH: u64 = 32u64
+
+/// All recoverable parsing, validation, and serialization errors for Text VDF
+/// and Steam Binary VDF.
+@derive(Copy, Eq, Show)
+pub enum VdfError {
+    /// Document contained no root key-value pair (only whitespace, comments, or directives).
+    EmptyDocument
+    /// Input ended unexpectedly while more syntax was required.
+    UnexpectedEof { pub offset: u64 }
+    /// Quoted string reached EOF without a closing `"`.
+    UnterminatedString { pub offset: u64 }
+    /// Unrecognized backslash escape inside a quoted string (valid: `\"`, `\\`, `\n`, `\r`, `\t`).
+    InvalidEscape { pub offset: u64, pub byte: u8 }
+    /// Unexpected byte encountered during lexing.
+    UnexpectedToken { pub offset: u64, pub byte: u8 }
+    /// Unexpected `}` when no object was open.
+    UnexpectedCloseBrace { pub offset: u64 }
+    /// Reached EOF with one or more `{` objects still unclosed.
+    UnclosedObject { pub depth: u64 }
+    /// Object nesting exceeded the configured `max_depth` limit.
+    MaxDepthExceeded { pub offset: u64, pub limit: u64 }
+    /// Expected a key string at the given byte offset.
+    ExpectedKey { pub offset: u64 }
+    /// Expected a string value or `{` object after a key.
+    ExpectedValue { pub offset: u64 }
+    /// Unexpected non-whitespace content remained after the root entry completed.
+    TrailingContent { pub offset: u64 }
+    /// Malformed Source engine conditional (`[...]`) token or expression.
+    InvalidConditional { pub offset: u64 }
+    /// Malformed `#base` or `#include` directive (missing path or invalid token).
+    InvalidDirective { pub offset: u64 }
+    /// Byte sequence was not valid UTF-8.
+    InvalidUtf8 { pub offset: u64 }
+    /// Caller-supplied output buffer was too small for unescaping.
+    BufferTooSmall { pub needed: u64, pub capacity: u64 }
+
+    // -- Steam Binary VDF errors --
+
+    /// Unrecognized Binary VDF value type tag (valid tags: `0x00`..`0x08`).
+    UnknownBinaryTag { pub offset: u64, pub tag: u8 }
+    /// Binary VDF NUL-terminated UTF-8 string hit EOF before `0x00`.
+    UnterminatedCString { pub offset: u64 }
+    /// Binary VDF UTF-16LE wide string hit EOF before `0x00 0x00` or had odd length.
+    UnterminatedWideString { pub offset: u64 }
+    /// Binary VDF scalar payload did not have enough bytes remaining.
+    TruncatedBinary { pub offset: u64, pub needed: u64, pub available: u64 }
+    /// Unexpected `0x08` end-of-map marker with trailing bytes at depth 0.
+    UnexpectedBinaryEnd { pub offset: u64 }
+
+    // -- Writer errors --
+
+    /// Writer received invalid input (e.g., raw quote, embedded NUL, unbalanced end, or missing root).
+    InvalidWriterState
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Allocation ASCII & Slice Utilities
+// ---------------------------------------------------------------------------
+
+/// Lowercase an ASCII uppercase byte (`A`..`Z` -> `a`..`z`), leaving other bytes unchanged.
+@inline(always)
+pub fn ascii_lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 {
+        b + 32u8
+    } else {
+        b
+    }
+}
+
+/// Zero-allocation exact byte slice equality.
+@inline(always)
+pub fn slice_eq(a: [u8], b: [u8]) -> bool {
+    let n: u64 = a.len()
+    if n != b.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        if a[i] != b[i] {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Zero-allocation ASCII case-insensitive byte slice equality.
+@inline(always)
+pub fn slice_eq_ascii_ci(a: [u8], b: [u8]) -> bool {
+    let n: u64 = a.len()
+    if n != b.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        if ascii_lower(a[i]) != ascii_lower(b[i]) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Zero-allocation ASCII case-insensitive `str` equality.
+@inline(always)
+pub fn str_eq_ascii_ci(a: str, b: str) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    slice_eq_ascii_ci(ab, bb)
+}
+
+/// Returns `true` if `s` contains `target`.
+@inline(always)
+pub fn slice_contains_byte(s: [u8], target: u8) -> bool {
+    let n: u64 = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        if s[i] == target {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Decode one VDF escape character following `\`, returning `.None` if invalid.
+@inline(always)
+pub fn decode_escape_opt(esc: u8) -> Option<u8> {
+    match esc {
+        34u8 => .Some(34u8),  // \"
+        92u8 => .Some(92u8),  // \\
+        110u8 => .Some(10u8), // \n
+        114u8 => .Some(13u8), // \r
+        116u8 => .Some(9u8),  // \t
+        _ => .None,
+    }
+}
+
+/// Decode one VDF escape character following `\`.
+/// Matches `keyvalues-parser` (`\"`, `\\`, `\n`, `\r`, `\t`).
+@inline(always)
+pub fn decode_escape_byte(esc: u8, offset: u64) -> u8 fails { VdfError } {
+    match decode_escape_opt(esc) {
+        .Some(b) => b,
+        .None => fail .InvalidEscape { offset: offset, byte: esc },
+    }
+}
+
+/// Compute the exact decoded byte length of an escaped VDF string payload
+/// (without surrounding quotes) using zero allocations.
+pub fn unescape_len(raw: [u8]) -> u64 fails { VdfError } {
+    let n: u64 = raw.len()
+    let i: u64 = 0u64
+    let out_len: u64 = 0u64
+    while i < n {
+        let b: u8 = raw[i]
+        if b == 92u8 {
+            if i + 1u64 >= n {
+                fail .InvalidEscape { offset: i, byte: 92u8 }
+            }
+            let _ = decode_escape_byte(raw[i + 1u64], i + 1u64)?
+            i += 2u64
+            out_len += 1u64
+        } else {
+            i += 1u64
+            out_len += 1u64
+        }
+    }
+    out_len
+}
+
+/// Unescape a VDF quoted-string payload into caller-provided `out`, returning the
+/// number of decoded bytes written. Performs zero heap allocations.
+pub fn unescape_into(raw: [u8], mut out: [u8]) -> u64 fails { VdfError } {
+    let n: u64 = raw.len()
+    let cap: u64 = out.len()
+    let i: u64 = 0u64
+    let w: u64 = 0u64
+    while i < n {
+        let b: u8 = raw[i]
+        let decoded: u8 = if b == 92u8 {
+            if i + 1u64 >= n {
+                fail .InvalidEscape { offset: i, byte: 92u8 }
+            }
+            let ch: u8 = decode_escape_byte(raw[i + 1u64], i + 1u64)?
+            i += 2u64
+            ch
+        } else {
+            i += 1u64
+            b
+        }
+        if w >= cap {
+            let needed: u64 = unescape_len(raw)?
+            fail .BufferTooSmall { needed: needed, capacity: cap }
+        }
+        out[w] = decoded
+        w += 1u64
+    }
+    w
+}
+
+/// Decode a VDF quoted-string payload into an owned UTF-8 `str`, interpreting
+/// `\"`, `\\`, `\n`, `\r`, `\t` escapes.
+pub fn unescape_to_str(raw: [u8], offset: u64) -> str fails { VdfError } {
+    let n: u64 = raw.len()
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = raw[i]
+        if b == 92u8 {
+            if i + 1u64 >= n {
+                fail .InvalidEscape { offset: offset + i, byte: 92u8 }
+            }
+            let ch: u8 = decode_escape_byte(raw[i + 1u64], offset + i + 1u64)?
+            out.push_byte(ch)
+            i += 2u64
+        } else {
+            out.push_byte(b)
+            i += 1u64
+        }
+    }
+    out.to_str() catch { std.Malformed { at } => fail .InvalidUtf8 { offset: offset + at } }
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Allocation Source Engine Conditional Evaluator
+// ---------------------------------------------------------------------------
+
+@derive(Copy)
+priv struct CondCursor {
+    priv expr: [u8]
+    priv pos: u64
+    priv base_offset: u64
+}
+
+priv fn cond_skip_ws(mut c: CondCursor) {
+    let n: u64 = c.expr.len()
+    while c.pos < n {
+        let b: u8 = c.expr[c.pos]
+        if b == 32u8 || b == 9u8 {
+            c.pos += 1u64
+        } else {
+            break
+        }
+    }
+}
+
+priv fn is_cond_ident_byte(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8)
+        || (b >= 97u8 && b <= 122u8)
+        || (b >= 48u8 && b <= 57u8)
+        || b == 95u8
+}
+
+priv fn tag_is_defined(tag: [u8], defines: [str]) -> bool {
+    let n: u64 = defines.len()
+    let i: u64 = 0u64
+    while i < n {
+        let db: [u8] = defines[i]
+        if db.len() > 0u64 && db[0u64] == 36u8 {
+            if slice_eq_ascii_ci(tag, db[1u64..db.len()]) {
+                return true
+            }
+        } else if slice_eq_ascii_ci(tag, db) {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn eval_cond_or(mut c: CondCursor, defines: [str], depth: u64) -> bool fails { VdfError } {
+    if depth > MAX_COND_DEPTH {
+        fail .InvalidConditional { offset: c.base_offset + c.pos }
+    }
+    let acc: bool = eval_cond_and(mut c, defines, depth)?
+    loop {
+        cond_skip_ws(mut c)
+        let n: u64 = c.expr.len()
+        if c.pos + 1u64 < n && c.expr[c.pos] == 124u8 && c.expr[c.pos + 1u64] == 124u8 {
+            c.pos += 2u64
+            let rhs: bool = eval_cond_and(mut c, defines, depth)?
+            acc = acc || rhs
+        } else {
+            break
+        }
+    }
+    acc
+}
+
+priv fn eval_cond_and(mut c: CondCursor, defines: [str], depth: u64) -> bool fails { VdfError } {
+    let acc: bool = eval_cond_unary(mut c, defines, depth)?
+    loop {
+        cond_skip_ws(mut c)
+        let n: u64 = c.expr.len()
+        if c.pos + 1u64 < n && c.expr[c.pos] == 38u8 && c.expr[c.pos + 1u64] == 38u8 {
+            c.pos += 2u64
+            let rhs: bool = eval_cond_unary(mut c, defines, depth)?
+            acc = acc && rhs
+        } else {
+            break
+        }
+    }
+    acc
+}
+
+priv fn eval_cond_unary(mut c: CondCursor, defines: [str], depth: u64) -> bool fails { VdfError } {
+    if depth > MAX_COND_DEPTH {
+        fail .InvalidConditional { offset: c.base_offset + c.pos }
+    }
+    cond_skip_ws(mut c)
+    let n: u64 = c.expr.len()
+    if c.pos >= n {
+        fail .InvalidConditional { offset: c.base_offset + c.pos }
+    }
+    let b: u8 = c.expr[c.pos]
+    if b == 33u8 {
+        // '!'
+        c.pos += 1u64
+        let inner: bool = eval_cond_unary(mut c, defines, depth + 1u64)?
+        return !inner
+    }
+    if b == 40u8 {
+        // '('
+        c.pos += 1u64
+        let inner: bool = eval_cond_or(mut c, defines, depth + 1u64)?
+        cond_skip_ws(mut c)
+        if c.pos >= n || c.expr[c.pos] != 41u8 {
+            fail .InvalidConditional { offset: c.base_offset + c.pos }
+        }
+        c.pos += 1u64
+        return inner
+    }
+    if b == 36u8 {
+        // '$' tag
+        c.pos += 1u64
+        let start: u64 = c.pos
+        while c.pos < n && is_cond_ident_byte(c.expr[c.pos]) {
+            c.pos += 1u64
+        }
+        if c.pos == start {
+            fail .InvalidConditional { offset: c.base_offset + start }
+        }
+        return tag_is_defined(c.expr[start..c.pos], defines)
+    }
+    fail .InvalidConditional { offset: c.base_offset + c.pos }
+}
+
+/// Evaluate a Valve Source engine conditional expression (either with surrounding
+/// `[...]` brackets or just the inner expression, e.g. `[!$OSX && $WINDOWS]` or
+/// `!$OSX && $WINDOWS`) against a slice of active platform/feature defines
+/// (e.g. `["WINDOWS", "WIN32"]` or `["$WINDOWS"]`). Performs zero heap allocations.
+pub fn eval_conditional(expr: [u8], defines: [str]) -> bool fails { VdfError } {
+    let n: u64 = expr.len()
+    if n == 0u64 {
+        fail .InvalidConditional { offset: 0u64 }
+    }
+    let inner: [u8] = if n >= 2u64 && expr[0u64] == 91u8 && expr[n - 1u64] == 93u8 {
+        expr[1u64..(n - 1u64)]
+    } else {
+        expr
+    }
+    let c: CondCursor = CondCursor {
+        expr: inner,
+        pos: 0u64,
+        base_offset: 0u64,
+    }
+    let res: bool = eval_cond_or(mut c, defines, 0u64)?
+    cond_skip_ws(mut c)
+    if c.pos != inner.len() {
+        fail .InvalidConditional { offset: c.pos }
+    }
+    res
+}

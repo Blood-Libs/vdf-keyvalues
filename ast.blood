@@ -1,0 +1,615 @@
+/// High-level Valve Data Format (VDF / KeyValues) AST (`VdfDoc`, `VdfObj`, `VdfValue`).
+///
+/// Preserves exact key declaration order and duplicate keys (common in Steam `appinfo`,
+/// `libraryfolders.vdf`, and Source `gameinfo.txt`), supports ASCII case-insensitive
+/// lookups (`get_ci`, `get_ci_view`, `get_all_ci`, `get_path_ci_view`), and provides
+/// Source conditional filtering (`parse_filtered`).
+namespace vdf_keyvalues
+
+/// A `#base` or `#include` directive captured from a VDF document.
+pub struct VdfDirective {
+    pub kind: DirectiveKind
+    pub path: str
+}
+
+/// One key-value entry inside a [[VdfObj]], preserving original order and optional conditional.
+pub struct VdfEntry {
+    pub key: str
+    pub value: VdfValue
+    pub cond: Option<str>
+}
+
+/// An ordered collection of VDF key-value entries supporting duplicate keys.
+pub struct VdfObj {
+    pub entries: Vec<VdfEntry>
+}
+
+/// A VDF value: either a decoded string (`Str`) or a nested key-value object (`Obj`).
+pub enum VdfValue {
+    Str(str)
+    Obj(VdfObj)
+}
+
+/// A parsed top-level VDF document with its `#base` / `#include` directives and root entry.
+pub struct VdfDoc {
+    pub directives: Vec<VdfDirective>
+    pub key: str
+    pub value: VdfValue
+    pub cond: Option<str>
+}
+
+// ---------------------------------------------------------------------------
+// Equality Implementations
+// ---------------------------------------------------------------------------
+
+impl std.Eq for VdfDirective {
+    fn eq(a: VdfDirective, b: VdfDirective) -> bool {
+        a.kind == b.kind && a.path == b.path
+    }
+}
+
+priv fn opt_str_eq(a: Option<str>, b: Option<str>) -> bool {
+    match (a, b) {
+        (.None, .None) => true,
+        (.Some(x), .Some(y)) => x == y,
+        _ => false,
+    }
+}
+
+impl std.Eq for VdfEntry {
+    fn eq(a: VdfEntry, b: VdfEntry) -> bool {
+        a.key == b.key && a.value == b.value && opt_str_eq(a.cond, b.cond)
+    }
+}
+
+impl std.Eq for VdfObj {
+    fn eq(a: VdfObj, b: VdfObj) -> bool {
+        let n: u64 = a.entries.len()
+        if n != b.entries.len() {
+            return false
+        }
+        let i: u64 = 0u64
+        while i < n {
+            if !(a.entries[i] == b.entries[i]) {
+                return false
+            }
+            i += 1u64
+        }
+        true
+    }
+}
+
+impl std.Eq for VdfValue {
+    fn eq(a: VdfValue, b: VdfValue) -> bool {
+        match (a, b) {
+            (.Str(x), .Str(y)) => x == y,
+            (.Obj(x), .Obj(y)) => x == y,
+            _ => false,
+        }
+    }
+}
+
+impl std.Eq for VdfDoc {
+    fn eq(a: VdfDoc, b: VdfDoc) -> bool {
+        if a.key != b.key || !(a.value == b.value) || !opt_str_eq(a.cond, b.cond) {
+            return false
+        }
+        let n: u64 = a.directives.len()
+        if n != b.directives.len() {
+            return false
+        }
+        let i: u64 = 0u64
+        while i < n {
+            if !(a.directives[i] == b.directives[i]) {
+                return false
+            }
+            i += 1u64
+        }
+        true
+    }
+}
+
+// ---------------------------------------------------------------------------
+// VdfObj Construction & Query Methods
+// ---------------------------------------------------------------------------
+
+/// Create an empty [[VdfObj]].
+pub fn VdfObj.new() -> VdfObj {
+    VdfObj { entries: [] }
+}
+
+/// Create an empty [[VdfObj]] with preallocated entry capacity.
+pub fn VdfObj.with_capacity(cap: u64) -> VdfObj {
+    VdfObj { entries: Vec.with_capacity<VdfEntry>(cap) }
+}
+
+/// Number of key-value entries in this object (counting duplicate keys individually).
+pub fn VdfObj.len(o: VdfObj) -> u64 {
+    o.entries.len()
+}
+
+/// Returns `true` if this object has no entries.
+pub fn VdfObj.is_empty(o: VdfObj) -> bool {
+    o.entries.is_empty()
+}
+
+/// Append a key-value entry to this object.
+pub fn VdfObj.push(mut o: VdfObj, move key: str, move value: VdfValue) {
+    o.entries.push(VdfEntry { key: move key, value: move value, cond: .None })
+}
+
+/// Append a key-value entry with an optional Source conditional string.
+pub fn VdfObj.push_with_cond(mut o: VdfObj, move key: str, move value: VdfValue, move cond: Option<str>) {
+    o.entries.push(VdfEntry { key: move key, value: move value, cond: move cond })
+}
+
+/// Append a string key-value entry to this object.
+pub fn VdfObj.push_str(mut o: VdfObj, move key: str, move value: str) {
+    o.entries.push(VdfEntry { key: move key, value: .Str(move value), cond: .None })
+}
+
+/// Append a nested object entry to this object.
+pub fn VdfObj.push_obj(mut o: VdfObj, move key: str, move child: VdfObj) {
+    o.entries.push(VdfEntry { key: move key, value: .Obj(move child), cond: .None })
+}
+
+/// Borrow the first value matching `key` (case-sensitive).
+pub fn VdfObj.get_view(o: VdfObj, key: str) -> Option<view VdfValue> {
+    let n: u64 = o.entries.len()
+    let i: u64 = 0u64
+    while i < n {
+        if o.entries[i].key == key {
+            return .Some(o.entries[i].value)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Return a cloned copy of the first value matching `key` (case-sensitive).
+pub fn VdfObj.get(o: VdfObj, key: str) -> Option<VdfValue> {
+    let .Some(v) = o.get_view(key) else { return .None }
+    .Some(v.to_owned())
+}
+
+/// Borrow the first value matching `key` using ASCII case-insensitive comparison.
+pub fn VdfObj.get_ci_view(o: VdfObj, key: str) -> Option<view VdfValue> {
+    let n: u64 = o.entries.len()
+    let i: u64 = 0u64
+    while i < n {
+        if str_eq_ascii_ci(o.entries[i].key, key) {
+            return .Some(o.entries[i].value)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Return a cloned copy of the first value matching `key` using ASCII case-insensitive comparison.
+pub fn VdfObj.get_ci(o: VdfObj, key: str) -> Option<VdfValue> {
+    let .Some(v) = o.get_ci_view(key) else { return .None }
+    .Some(v.to_owned())
+}
+
+/// Borrow the first string value matching `key` (case-sensitive).
+pub fn VdfObj.get_str_view(o: VdfObj, key: str) -> Option<view str> {
+    let .Some(v) = o.get_view(key) else { return .None }
+    v.as_str_view()
+}
+
+/// Borrow the first string value matching `key` (ASCII case-insensitive).
+pub fn VdfObj.get_str_ci_view(o: VdfObj, key: str) -> Option<view str> {
+    let .Some(v) = o.get_ci_view(key) else { return .None }
+    v.as_str_view()
+}
+
+/// Borrow the first nested object matching `key` (case-sensitive).
+pub fn VdfObj.get_obj_view(o: VdfObj, key: str) -> Option<view VdfObj> {
+    let .Some(v) = o.get_view(key) else { return .None }
+    v.as_obj_view()
+}
+
+/// Borrow the first nested object matching `key` (ASCII case-insensitive).
+pub fn VdfObj.get_obj_ci_view(o: VdfObj, key: str) -> Option<view VdfObj> {
+    let .Some(v) = o.get_ci_view(key) else { return .None }
+    v.as_obj_view()
+}
+
+/// Collect all cloned values for `key` (case-sensitive), preserving declaration order.
+pub fn VdfObj.get_all(o: VdfObj, key: str) -> Vec<VdfValue> {
+    let out: Vec<VdfValue> = []
+    let n: u64 = o.entries.len()
+    let i: u64 = 0u64
+    while i < n {
+        if o.entries[i].key == key {
+            out.push(o.entries[i].value.clone())
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Collect all cloned values for `key` (ASCII case-insensitive), preserving declaration order.
+pub fn VdfObj.get_all_ci(o: VdfObj, key: str) -> Vec<VdfValue> {
+    let out: Vec<VdfValue> = []
+    let n: u64 = o.entries.len()
+    let i: u64 = 0u64
+    while i < n {
+        if str_eq_ascii_ci(o.entries[i].key, key) {
+            out.push(o.entries[i].value.clone())
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Count how many entries match `key` (case-sensitive).
+pub fn VdfObj.count_key(o: VdfObj, key: str) -> u64 {
+    let cnt: u64 = 0u64
+    let n: u64 = o.entries.len()
+    let i: u64 = 0u64
+    while i < n {
+        if o.entries[i].key == key {
+            cnt += 1u64
+        }
+        i += 1u64
+    }
+    cnt
+}
+
+/// Count how many entries match `key` (ASCII case-insensitive).
+pub fn VdfObj.count_key_ci(o: VdfObj, key: str) -> u64 {
+    let cnt: u64 = 0u64
+    let n: u64 = o.entries.len()
+    let i: u64 = 0u64
+    while i < n {
+        if str_eq_ascii_ci(o.entries[i].key, key) {
+            cnt += 1u64
+        }
+        i += 1u64
+    }
+    cnt
+}
+
+/// Returns `true` if `key` exists in this object (case-sensitive).
+pub fn VdfObj.contains_key(o: VdfObj, key: str) -> bool {
+    o.get_view(key).is_some()
+}
+
+/// Returns `true` if `key` exists in this object (ASCII case-insensitive).
+pub fn VdfObj.contains_key_ci(o: VdfObj, key: str) -> bool {
+    o.get_ci_view(key).is_some()
+}
+
+priv fn entry_index_ci(entries: [VdfEntry], key: str) -> Option<u64> {
+    let n: u64 = entries.len()
+    let i: u64 = 0u64
+    while i < n {
+        if str_eq_ascii_ci(entries[i].key, key) {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn walk_path_ci(v: VdfValue, path: [str], idx: u64) -> Option<view VdfValue> {
+    if idx >= path.len() {
+        return .Some(v)
+    }
+    let .Obj(obj) = v else { return .None }
+    let .Some(pos) = entry_index_ci(obj.entries.view_of(), path[idx]) else { return .None }
+    walk_path_ci(obj.entries[pos].value, path, idx + 1u64)
+}
+
+/// Borrow a nested value by a slice of ASCII case-insensitive key segments.
+pub fn VdfObj.get_path_ci_view(o: VdfObj, path: [str]) -> Option<view VdfValue> {
+    if path.len() == 0u64 {
+        return .None
+    }
+    let .Some(pos) = entry_index_ci(o.entries.view_of(), path[0u64]) else { return .None }
+    walk_path_ci(o.entries[pos].value, path, 1u64)
+}
+
+// ---------------------------------------------------------------------------
+// VdfValue Accessors & Typed Conversions
+// ---------------------------------------------------------------------------
+
+/// Returns `true` if this value is `VdfValue.Str`.
+pub fn VdfValue.is_str(v: VdfValue) -> bool {
+    v is .Str(_)
+}
+
+/// Returns `true` if this value is `VdfValue.Obj`.
+pub fn VdfValue.is_obj(v: VdfValue) -> bool {
+    v is .Obj(_)
+}
+
+/// Borrow the inner string if this is `VdfValue.Str`.
+pub fn VdfValue.as_str_view(v: VdfValue) -> Option<view str> {
+    if v is .Str(s) { .Some(s) } else { .None }
+}
+
+/// Clone the inner string if this is `VdfValue.Str`.
+pub fn VdfValue.as_str(v: VdfValue) -> Option<str> {
+    if v is .Str(s) { .Some(s.clone()) } else { .None }
+}
+
+/// Borrow the inner [[VdfObj]] if this is `VdfValue.Obj`.
+pub fn VdfValue.as_obj_view(v: VdfValue) -> Option<view VdfObj> {
+    if v is .Obj(o) { .Some(o) } else { .None }
+}
+
+/// Clone the inner [[VdfObj]] if this is `VdfValue.Obj`.
+pub fn VdfValue.as_obj(v: VdfValue) -> Option<VdfObj> {
+    if v is .Obj(o) { .Some(o.clone()) } else { .None }
+}
+
+/// Parse a string value as a base-10 `i64`.
+pub fn VdfValue.as_i64(v: VdfValue) -> Option<i64> {
+    let .Str(s) = v else { return .None }
+    let parsed: i64 = std.num.parse_i64(s) catch {
+        std.Malformed { .. } | std.Overflow { .. } => return .None,
+    }
+    .Some(parsed)
+}
+
+/// Parse a string value as a base-10 `u64`.
+pub fn VdfValue.as_u64(v: VdfValue) -> Option<u64> {
+    let .Str(s) = v else { return .None }
+    let parsed: u64 = std.num.parse_u64(s) catch {
+        std.Malformed { .. } | std.Overflow { .. } => return .None,
+    }
+    .Some(parsed)
+}
+
+/// Parse a string value as an `f64`.
+pub fn VdfValue.as_f64(v: VdfValue) -> Option<f64> {
+    let .Str(s) = v else { return .None }
+    let parsed: f64 = std.num.parse_f64(s) catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some(parsed)
+}
+
+/// Parse a Valve VDF boolean string (`"1"`/`"true"` -> `true`, `"0"`/`"false"` -> `false`, ASCII case-insensitive).
+pub fn VdfValue.as_bool(v: VdfValue) -> Option<bool> {
+    let .Str(s) = v else { return .None }
+    if s == "1" || str_eq_ascii_ci(s, "true") {
+        .Some(true)
+    } else if s == "0" || str_eq_ascii_ci(s, "false") {
+        .Some(false)
+    } else {
+        .None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// VdfDoc Accessors & Iterative Parser
+// ---------------------------------------------------------------------------
+
+/// Return all `#base` directive paths in declaration order.
+pub fn VdfDoc.bases(doc: VdfDoc) -> Vec<str> {
+    let out: Vec<str> = []
+    let n: u64 = doc.directives.len()
+    let i: u64 = 0u64
+    while i < n {
+        if doc.directives[i].kind == .Base {
+            out.push(doc.directives[i].path.clone())
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Return all `#include` directive paths in declaration order.
+pub fn VdfDoc.includes(doc: VdfDoc) -> Vec<str> {
+    let out: Vec<str> = []
+    let n: u64 = doc.directives.len()
+    let i: u64 = 0u64
+    while i < n {
+        if doc.directives[i].kind == .Include {
+            out.push(doc.directives[i].path.clone())
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Borrow the root object if the root value is `VdfValue.Obj`.
+pub fn VdfDoc.root_obj_view(doc: VdfDoc) -> Option<view VdfObj> {
+    doc.value.as_obj_view()
+}
+
+/// Borrow a child of the root object by ASCII case-insensitive key.
+pub fn VdfDoc.get_ci_view(doc: VdfDoc, key: str) -> Option<view VdfValue> {
+    let .Some(root) = doc.root_obj_view() else { return .None }
+    root.get_ci_view(key)
+}
+
+/// Clone a child of the root object by ASCII case-insensitive key.
+pub fn VdfDoc.get_ci(doc: VdfDoc, key: str) -> Option<VdfValue> {
+    let .Some(v) = doc.get_ci_view(key) else { return .None }
+    .Some(v.to_owned())
+}
+
+/// Borrow a nested value under the root object by a path of ASCII case-insensitive keys.
+pub fn VdfDoc.get_path_ci_view(doc: VdfDoc, path: [str]) -> Option<view VdfValue> {
+    let .Some(root) = doc.root_obj_view() else { return .None }
+    root.get_path_ci_view(path)
+}
+
+priv struct ObjFrame {
+    priv key: str
+    priv cond: Option<str>
+    priv obj: VdfObj
+}
+
+priv fn span_opt_to_str(opt: Option<VdfSpan>) -> Option<str> fails { VdfError } {
+    match opt {
+        .Some(sp) => .Some(sp.to_str()?),
+        .None => .None,
+    }
+}
+
+priv fn parse_doc_impl(
+    data: [u8],
+    opts: VdfOptions,
+    filter_conds: bool,
+    defines: [str],
+) -> VdfDoc fails { VdfError } {
+    let it: VdfEventIter = VdfEventIter.with_options(data, opts)
+    let directives: Vec<VdfDirective> = []
+    let stack: Vec<ObjFrame> = []
+    let root_key: Option<str> = .None
+    let root_val: Option<VdfValue> = .None
+    let root_cond: Option<str> = .None
+    let skip_depth: u64 = 0u64
+
+    loop {
+        let .Some(ev) = it.next()? else { break }
+
+        if skip_depth > 0u64 {
+            match ev {
+                .BeginObj { .. } => {
+                    skip_depth += 1u64
+                },
+                .EndObj { .. } => {
+                    skip_depth -= 1u64
+                },
+                .Directive { .. } | .StrPair { .. } => {},
+            }
+            continue
+        }
+
+        match ev {
+            .Directive { kind, path } => {
+                let pstr: str = path.to_str()?
+                directives.push(VdfDirective { kind: kind, path: move pstr })
+            },
+            .BeginObj { key, cond } => {
+                if filter_conds {
+                    if cond is .Some(csp) {
+                        if !eval_conditional(csp.raw, defines)? {
+                            skip_depth = 1u64
+                            continue
+                        }
+                    }
+                }
+                let kstr: str = key.to_str()?
+                let cstr: Option<str> = span_opt_to_str(cond)?
+                stack.push(ObjFrame {
+                    key: move kstr,
+                    cond: move cstr,
+                    obj: VdfObj.new(),
+                })
+            },
+            .StrPair { key, value, cond } => {
+                if filter_conds {
+                    if cond is .Some(csp) {
+                        if !eval_conditional(csp.raw, defines)? {
+                            continue
+                        }
+                    }
+                }
+                let kstr: str = key.to_str()?
+                let vstr: str = value.to_str()?
+                let cstr: Option<str> = span_opt_to_str(cond)?
+                if stack.is_empty() {
+                    root_key = .Some(move kstr)
+                    root_val = .Some(.Str(move vstr))
+                    root_cond = move cstr
+                } else {
+                    let top: u64 = stack.len() - 1u64
+                    stack[top].obj.push_with_cond(move kstr, .Str(move vstr), move cstr)
+                }
+            },
+            .EndObj { cond } => {
+                if stack.is_empty() {
+                    fail .UnexpectedCloseBrace { offset: it.pos() }
+                }
+                let frame: ObjFrame = stack.pop() catch {
+                    NotFound => fail .UnexpectedCloseBrace { offset: it.pos() },
+                }
+                let final_cond: Option<str> = if frame.cond.is_some() {
+                    move frame.cond
+                } else {
+                    span_opt_to_str(cond)?
+                }
+                if filter_conds {
+                    if cond is .Some(csp) {
+                        if !eval_conditional(csp.raw, defines)? {
+                            continue
+                        }
+                    }
+                }
+                if stack.is_empty() {
+                    root_key = .Some(move frame.key)
+                    root_val = .Some(.Obj(move frame.obj))
+                    root_cond = move final_cond
+                } else {
+                    let top: u64 = stack.len() - 1u64
+                    stack[top].obj.push_with_cond(
+                        move frame.key,
+                        .Obj(move frame.obj),
+                        move final_cond,
+                    )
+                }
+            },
+        }
+    }
+
+    if !stack.is_empty() {
+        fail .UnclosedObject { depth: stack.len() }
+    }
+    let .Some(rk) = move root_key else { fail .EmptyDocument }
+    let .Some(rv) = move root_val else { fail .EmptyDocument }
+
+    VdfDoc {
+        directives: move directives,
+        key: move rk,
+        value: move rv,
+        cond: move root_cond,
+    }
+}
+
+/// Parse a VDF text byte slice using [[VdfOptions.default()]].
+pub fn VdfDoc.parse(data: [u8]) -> VdfDoc fails { VdfError } {
+    parse_doc_impl(data, VdfOptions.default(), false, [])?
+}
+
+/// Parse a VDF text string using [[VdfOptions.default()]].
+pub fn VdfDoc.parse_str(text: str) -> VdfDoc fails { VdfError } {
+    let bs: [u8] = text
+    parse_doc_impl(bs, VdfOptions.default(), false, [])?
+}
+
+/// Parse a VDF text byte slice with custom [[VdfOptions]].
+pub fn VdfDoc.parse_with_options(data: [u8], opts: VdfOptions) -> VdfDoc fails { VdfError } {
+    parse_doc_impl(data, opts, false, [])?
+}
+
+/// Parse a VDF text byte slice and filter out entries whose Source conditional
+/// evaluates to `false` under `defines` (e.g. `["WINDOWS", "WIN32"]`).
+pub fn VdfDoc.parse_filtered(
+    data: [u8],
+    opts: VdfOptions,
+    defines: [str],
+) -> VdfDoc fails { VdfError } {
+    parse_doc_impl(data, opts, true, defines)?
+}
+
+/// Top-level convenience: parse VDF text bytes into a [[VdfDoc]].
+pub fn parse(data: [u8]) -> VdfDoc fails { VdfError } {
+    VdfDoc.parse(data)?
+}
+
+/// Top-level convenience: parse VDF text `str` into a [[VdfDoc]].
+pub fn parse_str(text: str) -> VdfDoc fails { VdfError } {
+    VdfDoc.parse_str(text)?
+}
+
+/// Top-level convenience: parse VDF text bytes with literal backslashes (`VdfOptions.raw()`).
+pub fn parse_raw(data: [u8]) -> VdfDoc fails { VdfError } {
+    VdfDoc.parse_with_options(data, VdfOptions.raw())?
+}
