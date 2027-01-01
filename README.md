@@ -1,8 +1,18 @@
 # vdf_keyvalues
 
-<!-- blood-libs:install:start -->
-> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/vdf-keyvalues@v0.1.0 --name vdf_keyvalues` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).
-<!-- blood-libs:install:end -->
+<!-- blood-libs:header:start -->
+<p align="left"><a href="https://github.com/Blood-Libs/vdf-keyvalues/actions/workflows/ci.yml"><img src="https://github.com/Blood-Libs/vdf-keyvalues/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/blood-v0026.svg" alt="Blood v0.0.26"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/caps-empty.svg" alt="caps: []"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/unsafe-zero.svg" alt="0 unsafe"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/wasm-freestanding.svg" alt="wasm32 0 imports"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/license-mit.svg" alt="MIT"></p>
+
+> **Install (`Blood v0.0.26`):** `blood pkg add github:Blood-Libs/vdf-keyvalues@v0.1.0 --name vdf_keyvalues`
+> **Docs & Benchmarks:** [blood-libs.github.io/vdf-keyvalues/](https://blood-libs.github.io/vdf-keyvalues/) · **Catalog:** [Blood-Libs Catalog](https://github.com/Blood-Libs/.github/blob/main/CATALOG.md) · **All 340 benchmarks:** [Blood-Libs/benchmarks](https://github.com/Blood-Libs/benchmarks) · **Category:** Parsers, Queries & Languages
+
+| Target | Blood `v0.0.26` | Rust `1.101` | Delta |
+|---|---:|---:|---|
+| Native x86_64 | 0.250 ms | 4.430 ms | **Blood 17.69× faster** |
+| WASM32 `Oz` gz | 6.7 KiB | 31.5 KiB | -79% |
+| Native ELF / RSS | 151.6 KiB / 1876 KiB | 362.5 KiB / 3216 KiB | -58% ELF |
+| LLVM Tests | 22/22 passed (0.84s) | N/A | `0 failed` |
+<!-- blood-libs:header:end -->
 
 Pure Blood (`v0.0.26`) codec for **Valve Data Format (VDF / KeyValues v1 Text)** and **Steam Binary VDF** (`appinfo.vdf`, `shortcuts.vdf`, `packageinfo.vdf`).
 
