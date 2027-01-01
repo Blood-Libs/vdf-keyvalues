@@ -1,0 +1,27 @@
+# vdf-keyvalues (Blood-Libs)
+
+> Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Valve VDF / KeyValues text & Steam Binary VDF (0x00-0x08) codec: streaming events, Source conditionals, duplicate keys, CI lookups & writers
+
+- Version: v0.1.0
+- Package name: vdf_keyvalues
+- Install: `blood pkg add github:Blood-Libs/vdf-keyvalues@v0.1.0 --name vdf_keyvalues`
+- License: MIT
+- Purity: caps: [], 0 unsafe, freestanding wasm32-unknown-unknown
+- Category: Parsers & Compilers
+- Repository: https://github.com/Blood-Libs/vdf-keyvalues
+- Docs: https://blood-libs.github.io/vdf-keyvalues/
+- Benchmarks: https://blood-libs.github.io/benchmarks/
+
+## Benchmark Summary (vs Rust 1.101, Ryzen 9 9950X3D)
+- Native x86_64: Blood 0.250 ms vs Rust 4.430 ms (17.69x Rust/Blood)
+- WASM32: Blood 0.320 ms vs Rust 7.448 ms
+- Native ELF: Blood 151.6 KiB vs Rust 362.5 KiB (-58%)
+- Peak RSS: Blood 1876 KiB vs Rust 3216 KiB (-42%)
+
+## Modules (6 source files, 4008 LOC, 19 pub fn)
+- `ast.blood` (615 LOC, 3 pub fn, 5 pub types)
+- `binary.blood` (524 LOC, 2 pub fn, 13 pub types)
+- `error.blood` (388 LOC, 11 pub fn, 2 pub types)
+- `lexer.blood` (621 LOC, 0 pub fn, 5 pub types)
+- `stream.blood` (271 LOC, 0 pub fn, 3 pub types)
+- `writer.blood` (335 LOC, 3 pub fn, 2 pub types)

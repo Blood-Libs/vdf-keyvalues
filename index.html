@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>vdf-keyvalues | Blood-Libs Pure Blood Library</title>
+  <meta name="description" content="vdf-keyvalues (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Valve VDF / KeyValues text &amp; Steam Binary VDF (0x00-0x08) codec: streami">
+  <link rel="canonical" href="https://blood-libs.github.io/vdf-keyvalues/">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Blood-Libs">
+  <meta property="og:title" content="vdf-keyvalues | Blood-Libs Pure Blood Library">
+  <meta property="og:description" content="vdf-keyvalues (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Valve VDF / KeyValues text &amp; Steam Binary VDF (0x00-0x08) codec: streami">
+  <meta property="og:url" content="https://blood-libs.github.io/vdf-keyvalues/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="vdf-keyvalues | Blood-Libs Pure Blood Library">
+  <meta name="twitter:description" content="vdf-keyvalues (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Valve VDF / KeyValues text &amp; Steam Binary VDF (0x00-0x08) codec: streami">
+  <script>(function(){try{var t=localStorage.getItem("blood-libs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "vdf-keyvalues", "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Valve VDF / KeyValues text & Steam Binary VDF (0x00-0x08) codec: streaming events, Source conditionals, duplicate keys, CI lookups & writers", "version": "v0.1.0", "programmingLanguage": "Blood", "codeRepository": "https://github.com/Blood-Libs/vdf-keyvalues", "url": "https://blood-libs.github.io/vdf-keyvalues/", "license": "https://opensource.org/licenses/MIT", "keywords": ["blood", "blood-lang", "keyvalues", "parser", "steam", "valve", "vdf", "wasm32", "zero-alloc", "zero-unsafe"], "dateModified": "2026-12-31"}</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="live-status" class="sr-only" aria-live="polite"></div>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand-group">
+        <a class="brand" href="../"><svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#161513"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 1 1 7.5 17.5 Z" fill="#9E1B24"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 0 1 16 26.3 Z" fill="#C9333E"/><path d="M16 11 L20 17.2 A4.2 4.2 0 0 1 16 21.8 Z" fill="#F7F6F3" fill-opacity="0.22"/></svg><span>Blood-Libs</span></a>
+        <span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current">vdf-keyvalues</span>
+      </div>
+      <nav class="site-nav" id="site-nav" aria-label="Primary">
+        <a href="#install">Install</a><a href="#benchmarks">Benchmarks</a><a href="#documentation">Docs</a><a href="#api">API</a><a href="#changelog">Changelog</a><a href="https://github.com/Blood-Libs/vdf-keyvalues" rel="noopener">GitHub</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch to dark theme">
+          <span class="theme-label">Dark</span>
+        </button>
+        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="Toggle navigation menu">
+          Menu
+        </button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    
+    <section class="masthead">
+      <div class="container">
+        <h1>vdf-keyvalues</h1>
+        <p class="masthead-sub">Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Valve VDF / KeyValues text &amp; Steam Binary VDF (0x00-0x08) codec: streaming events, Source conditionals, duplicate keys, CI lookups &amp; writers</p>
+        <div class="meta-line"><span>Version <strong class="mono">v0.1.0</strong></span><span>License <strong>MIT</strong></span><span>Purity <strong class="mono">caps: []</strong>, 0 unsafe</span><span>Target <strong class="mono">wasm32-unknown-unknown</strong></span><span>Tests <strong class="tnum">22/22 native passed</strong> (0.84s)</span><span>Upstream <strong>keyvalues-parser 0.2.4</strong></span></div>
+        <div class="cta-row">
+          <a class="btn-primary" href="https://github.com/Blood-Libs/vdf-keyvalues" rel="noopener">View source on GitHub</a>
+          <a class="btn-quiet" href="https://github.com/Blood-Libs/vdf-keyvalues/releases/tag/v0.1.0" rel="noopener">Release v0.1.0</a>
+          <a class="btn-quiet" href="../benchmarks/">All benchmarks</a>
+        </div>
+      </div>
+    </section>
+
+    <div class="container">
+      <section class="section" id="install">
+        <h2>Install</h2>
+        <p class="section-lead">Requires Blood <span class="mono">v0.0.26</span>. Core library declares <span class="mono">caps: []</span> and uses zero <span class="mono">unsafe</span> blocks.</p>
+        <div class="install-grid">
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">CLI (blood pkg add)</span>
+              <button type="button" class="copy-btn" data-copy="install-cmd" aria-label="Copy install command">Copy</button>
+            </div>
+            <pre><code id="install-cmd"><span class="tok-kw">blood</span> <span class="tok-kw">pkg</span> <span class="tok-kw">add</span> github:Blood-Libs/vdf-keyvalues@v0.1.0 --name vdf_keyvalues</code></pre>
+          </div>
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">package.blood</span>
+              <button type="button" class="copy-btn" data-copy="pkg-blood-snip" aria-label="Copy package.blood snippet">Copy</button>
+            </div>
+            <pre><code id="pkg-blood-snip"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    deps: [<span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;vdf_keyvalues&quot;</span>, caps: [] }]
+    caps: []
+}</code></pre>
+          </div>
+        </div>
+      </section>
+
+      
+        <section class="section" id="benchmarks">
+          <h2>Benchmarks vs Rust 1.101</h2>
+          <p class="section-lead">Measured on AMD Ryzen 9 9950X3D (Ubuntu 24.04, Blood v0.0.26, rustc 1.101.0) with deterministic fixtures and exact FNV-1a parity checksums. Full suite in <a href="../benchmarks/">Blood-Libs Benchmarks</a>.</p>
+          <div class="bench-grid">
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native x86_64 latency</span>
+                <span class="bench-verdict is-blood">Blood 17.69x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:5.7%"></div></div><span class="bar-val">0.250 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">4.430 ms</span></div>
+              <p class="bench-note">144 iters per sample, 15 ABBA rounds, lower is faster.</p>
+            </div>
+            
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">WASM32 freestanding (Node v22 V8)</span>
+                <span class="bench-verdict is-blood">Blood 23.26x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:4.3%"></div></div><span class="bar-val">0.320 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">7.448 ms</span></div>
+              <p class="bench-note">99 iters per sample, 0 host imports, lower is faster.</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native ELF binary size</span>
+                <span class="bench-verdict is-blood">-58% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:41.8%"></div></div><span class="bar-val">151.6 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">362.5 KiB</span></div>
+              <p class="bench-note">WASM Oz gzip: <strong>6.7 KiB</strong> vs Rust 31.5 KiB (-79%)</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native peak RSS</span>
+                <span class="bench-verdict is-blood">-42% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:58.3%"></div></div><span class="bar-val">1876 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">3216 KiB</span></div>
+              <p class="bench-note">Measured with default overflow traps enabled in Blood.</p>
+            </div>
+          </div>
+          
+          <div class="verify-box">
+            <div><span class="verify-label">Fixture size</span><span class="verify-val">241092 bytes</span></div>
+            <div><span class="verify-label">FNV-1a parity checksum</span><span class="verify-val">10756168750484189447</span></div>
+            <div><span class="verify-label">5x liveness scaling</span><span class="verify-val">Blood 4.99x / Rust 4.93x</span></div>
+            <div style="grid-column: 1 / -1;"><span class="verify-label">Fixture SHA-256</span><span class="verify-val">06c694bc11ea318a809080d26a8a360feb591d70a16a5f5751f6fe0ebb872373</span></div>
+          </div>
+          <div class="caveat-box"><strong>Methodology note</strong><p><strong>Blood is 17.69× faster natively</strong> (<code>0.250 ms</code> vs <code>4.430 ms</code>) and <strong>Blood is 23.26× faster in WASM32</strong> (-79% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -58% native ELF, and -42% Peak RSS.</p></div>
+        </section>
+
+      <section class="section" id="documentation">
+        <h2>Documentation</h2>
+        <div class="prose"><p>Pure Blood (<code>v0.0.26</code>) codec for <strong>Valve Data Format (VDF / KeyValues v1 Text)</strong> and <strong>Steam Binary VDF</strong> (<code>appinfo.vdf</code>, <code>shortcuts.vdf</code>, <code>packageinfo.vdf</code>).</p>
+<ul><li><strong><code>caps: []</code></strong>, <strong><code>0 unsafe</code></strong>, <strong><code>0 extern service</code></strong>, <strong>zero external dependencies</strong>, <strong>zero I/O</strong>.</li><li>Compatible with <strong>Native LLVM</strong>, <strong>Blood BIR VM</strong>, and freestanding <strong><code>wasm32-unknown-unknown</code></strong> (<code>0</code> host imports).</li><li><strong>Zero-allocation streaming parsers</strong> (<code>VdfTokenIter</code>, <code>VdfEventIter</code>, <code>BinaryVdfIter</code>) proven with <code>@budget(max_heap_allocs: 0)</code>.</li><li><strong>Order- and duplicate-preserving AST</strong> (<code>VdfDoc</code>, <code>VdfObj</code>, <code>VdfValue</code>) with ASCII case-insensitive lookups (<code>get_ci</code>, <code>get_all_ci</code>, <code>get_path_ci_view</code>) and Source Engine conditional evaluation (<code>[$WIN32]</code>, <code>[!$OSX &amp;&amp; $WINDOWS]</code>).</li><li><strong>Canonical Text &amp; Binary Writers</strong> (<code>VdfWriter</code>, <code>to_vdf_string</code>, <code>BinaryVdfWriter</code>) whose text output is 100% readable by Rust <code>keyvalues-parser 0.2.4</code>.</li></ul>
+<h2 id="doc-installation">Installation<a class="heading-anchor" href="#doc-installation" aria-label="Link to section">#</a></h2>
+<p>Add <code>vdf_keyvalues</code> to your <code>package.blood</code>:</p>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-1" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-1"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    caps: []
+    deps: [
+        <span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;vdf_keyvalues&quot;</span>, caps: [] }
+    ]
+}</code></pre></div>
+<h2 id="doc-quick-start">Quick Start<a class="heading-anchor" href="#doc-quick-start" aria-label="Link to section">#</a></h2>
+<h3 id="doc-1-high-level-ast-vdfdoc-with-case-insensitive-duplicate-lookups">1. High-Level AST (<code>VdfDoc</code>) with Case-Insensitive &amp; Duplicate Lookups<a class="heading-anchor" href="#doc-1-high-level-ast-vdfdoc-with-case-insensitive-duplicate-lookups" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-2" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-2"><span class="tok-kw">let</span> text: <span class="tok-type">str</span> = <span class="tok-str">&quot;&quot;</span><span class="tok-str">&quot;
+#base &quot;</span>common\\defaults.vdf<span class="tok-str">&quot;
+&quot;</span>GameInfo<span class="tok-str">&quot;
+{
+    &quot;</span>game<span class="tok-str">&quot;      &quot;</span>Half-Life <span class="tok-num">2</span><span class="tok-str">&quot;
+    &quot;</span>SearchPaths<span class="tok-str">&quot;
+    {
+        &quot;</span>game<span class="tok-str">&quot;  &quot;</span>|gameinfo_path|.<span class="tok-str">&quot;
+        &quot;</span>game<span class="tok-str">&quot;  &quot;</span>hl2<span class="tok-str">&quot;
+        &quot;</span>game<span class="tok-str">&quot;  &quot;</span>bin/win64<span class="tok-str">&quot; [!$$OSX &amp;&amp; $$WINDOWS]
+    }
+}
+&quot;</span><span class="tok-str">&quot;&quot;</span>
+
+<span class="tok-com">// Parse unfiltered AST (preserves order, duplicates, directives, and conditionals)</span>
+<span class="tok-kw">let</span> doc: vdf_keyvalues.VdfDoc = vdf_keyvalues.parse_str(text)?
+<span class="tok-kw">let</span> .Some(sp_val) = doc.get_path_ci_view([<span class="tok-str">&quot;searchpaths&quot;</span>]) <span class="tok-kw">else</span> { <span class="tok-kw">return</span> }
+<span class="tok-kw">let</span> .Some(sp) = sp_val.as_obj_view() <span class="tok-kw">else</span> { <span class="tok-kw">return</span> }
+<span class="tok-kw">assert</span> sp.count_key_ci(<span class="tok-str">&quot;GAME&quot;</span>) == <span class="tok-num">3u64</span>
+
+<span class="tok-com">// Or parse with Source conditional filtering</span>
+<span class="tok-kw">let</span> win: vdf_keyvalues.VdfDoc = vdf_keyvalues.VdfDoc.parse_filtered(
+    text,
+    vdf_keyvalues.VdfOptions.default(),
+    [<span class="tok-str">&quot;WINDOWS&quot;</span>, <span class="tok-str">&quot;WIN32&quot;</span>],
+)?
+
+<span class="tok-com">// Canonical VDF text serialization (100% compatible with keyvalues-parser 0.2.4)</span>
+<span class="tok-kw">let</span> rendered: <span class="tok-type">str</span> = vdf_keyvalues.to_vdf_string(doc)?</code></pre></div>
+<h3 id="doc-2-zero-allocation-streaming-event-cursor-vdfeventiter">2. Zero-Allocation Streaming Event Cursor (<code>VdfEventIter</code>)<a class="heading-anchor" href="#doc-2-zero-allocation-streaming-event-cursor-vdfeventiter" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-3" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-3">@budget(max_heap_allocs: <span class="tok-num">0</span>)
+priv <span class="tok-kw">fn</span> scan_vdf_zero_alloc(bytes: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">u64</span> <span class="tok-kw">fails</span> { vdf_keyvalues.VdfError } {
+    <span class="tok-kw">let</span> it: vdf_keyvalues.VdfEventIter = vdf_keyvalues.VdfEventIter.new(bytes)
+    <span class="tok-kw">let</span> scratch: [<span class="tok-type">u8</span>; <span class="tok-num">512</span>] = [<span class="tok-num">0u8</span>; <span class="tok-num">512</span>]
+    <span class="tok-kw">let</span> pairs: <span class="tok-type">u64</span> = <span class="tok-num">0u64</span>
+
+    <span class="tok-kw">loop</span> {
+        <span class="tok-kw">let</span> .Some(ev) = it.next()? <span class="tok-kw">else</span> { <span class="tok-kw">break</span> }
+        <span class="tok-kw">match</span> ev {
+            .Directive { .. } =&gt; {},
+            .BeginObj { key, .. } =&gt; {
+                <span class="tok-kw">let</span> _ = key.decode_into(<span class="tok-kw">mut</span> scratch)?
+            },
+            .StrPair { key, value, .. } =&gt; {
+                <span class="tok-kw">let</span> _ = key.decode_into(<span class="tok-kw">mut</span> scratch)?
+                <span class="tok-kw">let</span> _ = value.decode_into(<span class="tok-kw">mut</span> scratch)?
+                pairs += <span class="tok-num">1u64</span>
+            },
+            .EndObj { .. } =&gt; {},
+        }
+    }
+    pairs
+}</code></pre></div>
+<h3 id="doc-3-steam-binary-vdf-binaryvdfwriter-zero-alloc-binaryvdfiter">3. Steam Binary VDF (<code>BinaryVdfWriter</code> &amp; Zero-Alloc <code>BinaryVdfIter</code>)<a class="heading-anchor" href="#doc-3-steam-binary-vdf-binaryvdfwriter-zero-alloc-binaryvdfiter" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-4" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-4"><span class="tok-kw">let</span> w: vdf_keyvalues.BinaryVdfWriter = vdf_keyvalues.BinaryVdfWriter.new()
+w.begin_map(b<span class="tok-str">&quot;shortcuts&quot;</span>)?
+w.begin_map(b<span class="tok-str">&quot;0&quot;</span>)?
+w.write_int32(b<span class="tok-str">&quot;appid&quot;</span>, <span class="tok-num">730i32</span>)?
+w.write_str(b<span class="tok-str">&quot;AppName&quot;</span>, b<span class="tok-str">&quot;Counter-Strike 2&quot;</span>)?
+w.write_uint64(b<span class="tok-str">&quot;SizeOnDisk&quot;</span>, <span class="tok-num">39214811234u64</span>)?
+w.write_color(b<span class="tok-str">&quot;Tint&quot;</span>, vdf_keyvalues.BinaryColor { r: <span class="tok-num">255u8</span>, g: <span class="tok-num">180u8</span>, b: <span class="tok-num">0u8</span>, a: <span class="tok-num">255u8</span> })?
+w.end_map()?
+w.end_map()?
+w.write_trailing_end()?
+<span class="tok-kw">let</span> bin: <span class="tok-type">Vec</span>&lt;<span class="tok-type">u8</span>&gt; = w.finish()?
+
+<span class="tok-kw">let</span> it: vdf_keyvalues.BinaryVdfIter = vdf_keyvalues.BinaryVdfIter.new(bin.view_of())
+<span class="tok-kw">loop</span> {
+    <span class="tok-kw">let</span> .Some(ev) = it.next()? <span class="tok-kw">else</span> { <span class="tok-kw">break</span> }
+    <span class="tok-com">// Handle BeginMap, Str, Int32, Float32, Pointer, WideString, Color, Uint64, EndMap</span>
+}</code></pre></div>
+<h2 id="doc-architecture">Architecture<a class="heading-anchor" href="#doc-architecture" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Module</th><th>Role</th><th>Heap Allocations</th></tr></thead><tbody><tr><td><code>error.blood</code></td><td><code>VdfError</code>, <code>MAX_DEPTH = 64</code>, ASCII CI helpers, stack unescaping, <code>eval_conditional</code></td><td>0 (except <code>unescape_to_str</code>)</td></tr><tr><td><code>lexer.blood</code></td><td><code>@derive(Copy)</code> <code>VdfTokenIter</code>, <code>VdfToken</code>, <code>VdfSpan</code>, <code>VdfOptions</code></td><td>0</td></tr><tr><td><code>stream.blood</code></td><td><code>@derive(Copy)</code> <code>VdfEventIter</code>, <code>VdfEvent</code> (<code>Directive</code>, <code>BeginObj</code>, <code>StrPair</code>, <code>EndObj</code>)</td><td>0</td></tr><tr><td><code>ast.blood</code></td><td><code>VdfDoc</code>, <code>VdfObj</code>, <code>VdfValue</code>, <code>VdfEntry</code>, iterative parser, CI &amp; multi-value queries</td><td>AST nodes only</td></tr><tr><td><code>binary.blood</code></td><td><code>@derive(Copy)</code> <code>BinaryVdfIter</code> (<code>0x00</code>..<code>0x08</code>), UTF-16LE helpers, <code>BinaryVdfWriter</code></td><td>0 on read</td></tr><tr><td><code>writer.blood</code></td><td>Streaming <code>VdfWriter</code>, <code>WriteOptions</code>, <code>to_vdf_string</code>, <code>to_vdf_bytes</code></td><td>Output buffer only</td></tr></tbody></table></div>
+<h2 id="doc-parity-vs-upstream-keyvalues-parser-024">Parity vs Upstream (<code>keyvalues-parser 0.2.4</code>)<a class="heading-anchor" href="#doc-parity-vs-upstream-keyvalues-parser-024" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Feature</th><th><code>keyvalues-parser 0.2.4</code> (Rust)</th><th><code>vdf_keyvalues 0.1.0</code> (Blood)</th></tr></thead><tbody><tr><td>Quoted &amp; unquoted strings</td><td>Yes</td><td>Yes</td></tr><tr><td>Escape sequences (<code>\&quot;</code>, <code>\\</code>, <code>\n</code>, <code>\r</code>, <code>\t</code>)</td><td>Yes</td><td>Yes (exact match)</td></tr><tr><td>Raw/literal backslash mode</td><td><code>literal_special_chars(true)</code></td><td><code>VdfOptions.raw()</code> / <code>parse_raw</code></td></tr><tr><td><code>//</code> line &amp; inline comments</td><td>Yes</td><td>Yes</td></tr><tr><td><code>#base</code> directives (raw quoted &amp; unquoted)</td><td>Yes</td><td>Yes</td></tr><tr><td><code>#include</code> directives (top-level &amp; nested)</td><td>No</td><td>Yes</td></tr><tr><td>Source conditionals (<code>[$WIN32]</code>, <code>[!$OSX &amp;&amp; $WINDOWS]</code>)</td><td>No</td><td>Yes + <code>eval_conditional</code> + <code>parse_filtered</code></td></tr><tr><td>Trailing <code>\0</code> tolerance</td><td>Yes</td><td>Yes</td></tr><tr><td>UTF-8 BOM skipping</td><td>No</td><td>Yes (configurable)</td></tr><tr><td>Duplicate keys</td><td>Yes (sorted <code>BTreeMap&lt;K, Vec&lt;V&gt;&gt;</code>)</td><td>Yes (preserves exact declaration order)</td></tr><tr><td>Case-insensitive lookups</td><td>Manual</td><td>Built-in (<code>get_ci</code>, <code>get_all_ci</code>, <code>get_path_ci_view</code>)</td></tr><tr><td>Zero-alloc streaming event parser</td><td>No (pest allocates <code>Box&lt;ParserState&gt;</code>)</td><td>Yes (<code>VdfEventIter</code>, <code>@budget(max_heap_allocs: 0)</code>)</td></tr><tr><td>Max nesting depth guard (<code>MAX_DEPTH = 64</code>)</td><td>Stack-limited recursion</td><td>Iterative + explicit <code>MaxDepthExceeded</code></td></tr><tr><td>Steam Binary VDF (<code>0x00</code>..<code>0x08</code>)</td><td>No (text only)</td><td>Yes (<code>BinaryVdfIter</code> zero-alloc + <code>BinaryVdfWriter</code>)</td></tr><tr><td>Canonical text rendering</td><td><code>Display</code> / <code>render</code> / <code>render_raw</code></td><td><code>VdfWriter</code> / <code>to_vdf_string</code> / <code>WriteOptions.raw()</code></td></tr><tr><td><code>serde</code> derive integration</td><td>Optional feature</td><td>Not applicable (Blood native AST/streaming)</td></tr></tbody></table></div>
+<h2 id="doc-known-limitations">Known Limitations<a class="heading-anchor" href="#doc-known-limitations" aria-label="Link to section">#</a></h2>
+<ul><li><code>#base</code> and <code>#include</code> directives are parsed and exposed on <code>VdfDoc.directives</code> / <code>VdfEvent.Directive</code>, but files are not loaded from disk because this library is strictly pure (<code>caps: []</code>, zero I/O). Callers resolve external files via their own filesystem or virtual store.</li><li>Steam Binary VDF supports the 9 standard KeyValues wire tags (<code>0x00</code>..<code>0x08</code>); outer container headers specific to <code>appinfo.vdf</code> v27–v29 (magic, universe, app index table, string-pool v29 extension) are out of scope of the core KeyValues payload codec.</li></ul>
+<h2 id="doc-verification">Verification<a class="heading-anchor" href="#doc-verification" aria-label="Link to section">#</a></h2>
+<div class="copy-block"><div class="copy-head"><span class="mono">sh</span><button type="button" class="copy-btn" data-copy="doc-code-5" aria-label="Copy sh snippet">Copy</button></div><pre><code id="doc-code-5"><span class="tok-kw">blood</span> <span class="tok-kw">check</span>
+<span class="tok-kw">blood</span> <span class="tok-kw">lint</span>
+<span class="tok-kw">blood</span> <span class="tok-kw">test</span> --engine vm</code></pre></div>
+<h2 id="doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101">Benchmarks (Blood <code>v0.0.26</code> / pkg <code>v0.1.0</code> vs Rust <code>1.101</code>)<a class="heading-anchor" href="#doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101" aria-label="Link to section">#</a></h2>
+<p>Measured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/<code>wasm-ld</code> 18.1.3, <code>rustc 1.101.0</code>, Node.js v22.24.0 V8, <code>wasm-opt</code> 108, <code>gzip -9 -n</code>) against <code>keyvalues-parser</code> 0.2.4 using identical fixtures, identical FNV-1a 64-bit output checksums (<code>10756168750484189447</code>), ABBA interleaving, and <code>5×</code> liveness gates. Full harness and all 180 libraries: <a href="../benchmarks/"><code>Blood-Libs/benchmarks</code></a>.</p>
+<p><strong>Workload:</strong> 178-vdf-keyvalues Benchmark Workload (Valve Data Format / KeyValues v1 Text)</p>
+<div class="table-wrap"><table><thead><tr><th>Metric</th><th class="num">Blood <code>v0.0.26</code> (<code>0 unsafe</code>)</th><th class="num">Rust <code>1.101</code> (<code>lto=fat</code>)</th><th>Comparison</th></tr></thead><tbody><tr><td><strong>Native x86_64 speed</strong> (median, 15 ABBA)</td><td class="num">0.250 ms/call</td><td class="num">4.430 ms/call</td><td><strong>Blood 17.69× faster</strong></td></tr><tr><td><strong>Native Peak RSS</strong> (<code>/usr/bin/time -v</code>)</td><td class="num">1876 KiB</td><td class="num">3216 KiB</td><td>-42%</td></tr><tr><td><strong>Native ELF binary</strong> (stripped release)</td><td class="num">151.6 KiB</td><td class="num">362.5 KiB</td><td>-58%</td></tr><tr><td><strong>Release build time</strong> (cold)</td><td class="num">1.6s</td><td class="num">8.0s</td><td>5.0× faster Blood build</td></tr><tr><td><strong>WASM32 speed</strong> (Node V8, 0 host imports)</td><td class="num">0.320 ms/call</td><td class="num">7.448 ms/call</td><td><strong>Blood 23.26× faster</strong></td></tr><tr><td><strong>WASM32 <code>speed</code> size</strong> (raw / <code>gzip -9 -n</code>)</td><td class="num">15.8 KiB / <strong>6.3 KiB</strong></td><td class="num">87.2 KiB / 30.3 KiB</td><td>-79% gzip</td></tr><tr><td><strong>WASM32 <code>size + wasm-opt -Oz</code></strong> (raw / gz)</td><td class="num">14.3 KiB / <strong>6.7 KiB</strong></td><td class="num">81.4 KiB / 31.5 KiB</td><td>-79% gzip</td></tr><tr><td><strong>Native LLVM test suite</strong> (<code>--engine native</code>)</td><td class="num"><code>ok listed=0 picked=22 executed=22 passed=22 failed=0 skipped=0 refused=0</code> (0.84s)</td><td class="num">—</td><td>0 failed, 0 refused</td></tr></tbody></table></div>
+<blockquote><p><strong>Honest note:</strong> <strong>Blood is 17.69× faster natively</strong> (<code>0.250 ms</code> vs <code>4.430 ms</code>) and <strong>Blood is 23.26× faster in WASM32</strong> (-79% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -58% native ELF, and -42% Peak RSS.</p></blockquote>
+<h2 id="doc-credits-license">Credits &amp; License<a class="heading-anchor" href="#doc-credits-license" aria-label="Link to section">#</a></h2>
+<p>Clean-room Blood implementation inspired by <code>CosmicHarper/vdf-rs</code> (<code>keyvalues-parser 0.2.4</code>, MIT OR Apache-2.0). See <code>NOTICE.md</code> for upstream attribution and <code>LICENSE</code> for the full MIT License text.</p></div>
+      </section>
+
+      
+    <section class="section" id="api">
+      <h2>API &amp; Modules</h2>
+      <p class="section-lead">10 Blood files, 4,008 LOC, 19 public functions, and 30 public types/constants extracted directly from <span class="mono">main</span>.</p>
+      
+      <div class="toolbar">
+        <div class="field field-search">
+          <label for="mod-search">Filter modules and symbols</label>
+          <input id="mod-search" class="input" type="search" placeholder="Search file path, pub fn, struct, enum..." autocomplete="off">
+        </div>
+      </div>
+      <div class="results-bar">
+        <span id="mod-count">Showing 9 of 9 files</span>
+      </div>
+      <div class="module-list" id="mod-list">
+        <details class="module-row" data-search="ast.blood pub fn parse(data: [u8]) -&gt; vdfdoc fails pub fn parse_str(text: str) -&gt; vdfdoc fails pub fn parse_raw(data: [u8]) -&gt; vdfdoc fails pub struct vdfdirective pub struct vdfentry pub struct vdfobj pub enum vdfvalue pub struct vdfdoc"><summary><span class="mod-file">ast.blood</span><span class="mod-meta mod-hide-sm">615 LOC</span><span class="mod-meta mod-hide-sm">5 types</span><span class="mod-meta">3 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> VdfDirective</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> VdfEntry</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> VdfObj</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> VdfValue</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> VdfDoc</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse(data: [<span class="tok-type">u8</span>]) -&gt; VdfDoc <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_str(text: <span class="tok-type">str</span>) -&gt; VdfDoc <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_raw(data: [<span class="tok-type">u8</span>]) -&gt; VdfDoc <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/vdf-keyvalues/blob/main/ast.blood" rel="noopener">View ast.blood on GitHub</a></p></div></details><details class="module-row" data-search="binary.blood pub fn decode_wide_string(utf16le: [u8]) -&gt; str fails pub fn encode_wide_string(s: str) -&gt; vec&lt;u8&gt; pub const bin_tag_map pub const bin_tag_string pub const bin_tag_int32 pub const bin_tag_float32 pub const bin_tag_pointer pub const bin_tag_widestring pub const bin_tag_color pub const bin_tag_uint64 pub const bin_tag_end pub struct binarycolor pub enum binaryvdfevent pub struct binaryvdfiter pub struct binaryvdfwriter"><summary><span class="mod-file">binary.blood</span><span class="mod-meta mod-hide-sm">524 LOC</span><span class="mod-meta mod-hide-sm">13 types</span><span class="mod-meta">2 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> BIN_TAG_MAP</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> BIN_TAG_STRING</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> BIN_TAG_INT32</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> BIN_TAG_FLOAT32</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> BIN_TAG_POINTER</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> BIN_TAG_WIDESTRING</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> BIN_TAG_COLOR</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> BIN_TAG_UINT64</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> BIN_TAG_END</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> BinaryColor</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> BinaryVdfEvent</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> BinaryVdfIter</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> BinaryVdfWriter</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> decode_wide_string(utf16le: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">str</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> encode_wide_string(s: <span class="tok-type">str</span>) -&gt; <span class="tok-type">Vec</span>&lt;<span class="tok-type">u8</span>&gt;</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/vdf-keyvalues/blob/main/binary.blood" rel="noopener">View binary.blood on GitHub</a></p></div></details><details class="module-row" data-search="error.blood pub fn ascii_lower(b: u8) -&gt; u8 pub fn slice_eq(a: [u8], b: [u8]) -&gt; bool pub fn slice_eq_ascii_ci(a: [u8], b: [u8]) -&gt; bool pub fn str_eq_ascii_ci(a: str, b: str) -&gt; bool pub fn slice_contains_byte(s: [u8], target: u8) -&gt; bool pub fn decode_escape_opt(esc: u8) -&gt; option&lt;u8&gt; pub fn decode_escape_byte(esc: u8, offset: u64) -&gt; u8 fails pub fn unescape_len(raw: [u8]) -&gt; u64 fails pub fn unescape_into(raw: [u8], mut out: [u8]) -&gt; u64 fails pub fn unescape_to_str(raw: [u8], offset: u64) -&gt; str fails pub fn eval_conditional(expr: [u8], defines: [str]) -&gt; bool fails pub const max_depth pub enum vdferror"><summary><span class="mod-file">error.blood</span><span class="mod-meta mod-hide-sm">388 LOC</span><span class="mod-meta mod-hide-sm">2 types</span><span class="mod-meta">11 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> MAX_DEPTH</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> VdfError</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> ascii_lower(b: <span class="tok-type">u8</span>) -&gt; <span class="tok-type">u8</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> slice_eq(a: [<span class="tok-type">u8</span>], b: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> slice_eq_ascii_ci(a: [<span class="tok-type">u8</span>], b: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> str_eq_ascii_ci(a: <span class="tok-type">str</span>, b: <span class="tok-type">str</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> slice_contains_byte(s: [<span class="tok-type">u8</span>], target: <span class="tok-type">u8</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> decode_escape_opt(esc: <span class="tok-type">u8</span>) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">u8</span>&gt;</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> decode_escape_byte(esc: <span class="tok-type">u8</span>, offset: <span class="tok-type">u64</span>) -&gt; <span class="tok-type">u8</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> unescape_len(raw: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">u64</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> unescape_into(raw: [<span class="tok-type">u8</span>], <span class="tok-kw">mut</span> out: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">u64</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> unescape_to_str(raw: [<span class="tok-type">u8</span>], offset: <span class="tok-type">u64</span>) -&gt; <span class="tok-type">str</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> eval_conditional(expr: [<span class="tok-type">u8</span>], defines: [<span class="tok-type">str</span>]) -&gt; <span class="tok-type">bool</span> <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/vdf-keyvalues/blob/main/error.blood" rel="noopener">View error.blood on GitHub</a></p></div></details><details class="module-row" data-search="lexer.blood  pub struct vdfoptions pub struct vdfspan pub enum vdftokenkind pub struct vdftoken pub struct vdftokeniter"><summary><span class="mod-file">lexer.blood</span><span class="mod-meta mod-hide-sm">621 LOC</span><span class="mod-meta mod-hide-sm">5 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> VdfOptions</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> VdfSpan</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> VdfTokenKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> VdfToken</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> VdfTokenIter</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/vdf-keyvalues/blob/main/lexer.blood" rel="noopener">View lexer.blood on GitHub</a></p></div></details><details class="module-row" data-search="stream.blood  pub enum directivekind pub enum vdfevent pub struct vdfeventiter"><summary><span class="mod-file">stream.blood</span><span class="mod-meta mod-hide-sm">271 LOC</span><span class="mod-meta mod-hide-sm">3 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> DirectiveKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> VdfEvent</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> VdfEventIter</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/vdf-keyvalues/blob/main/stream.blood" rel="noopener">View stream.blood on GitHub</a></p></div></details><details class="module-row" data-search="writer.blood pub fn to_vdf_string(doc: vdfdoc) -&gt; str fails pub fn to_vdf_string_with(doc: vdfdoc, opts: writeoptions) -&gt; str fails pub fn to_vdf_bytes(doc: vdfdoc) -&gt; vec&lt;u8&gt; fails pub struct writeoptions pub struct vdfwriter"><summary><span class="mod-file">writer.blood</span><span class="mod-meta mod-hide-sm">335 LOC</span><span class="mod-meta mod-hide-sm">2 types</span><span class="mod-meta">3 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> WriteOptions</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> VdfWriter</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_vdf_string(doc: VdfDoc) -&gt; <span class="tok-type">str</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_vdf_string_with(doc: VdfDoc, opts: WriteOptions) -&gt; <span class="tok-type">str</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_vdf_bytes(doc: VdfDoc) -&gt; <span class="tok-type">Vec</span>&lt;<span class="tok-type">u8</span>&gt; <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/vdf-keyvalues/blob/main/writer.blood" rel="noopener">View writer.blood on GitHub</a></p></div></details><details class="module-row" data-search="binary_tests.blood test suite"><summary><span class="mod-file">binary_tests.blood</span><span class="mod-meta mod-hide-sm">306 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/vdf-keyvalues/blob/main/binary_tests.blood" rel="noopener">View binary_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="property_tests.blood test suite"><summary><span class="mod-file">property_tests.blood</span><span class="mod-meta mod-hide-sm">420 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/vdf-keyvalues/blob/main/property_tests.blood" rel="noopener">View property_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="text_tests.blood test suite"><summary><span class="mod-file">text_tests.blood</span><span class="mod-meta mod-hide-sm">528 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/vdf-keyvalues/blob/main/text_tests.blood" rel="noopener">View text_tests.blood on GitHub</a></p></div></details>
+      </div>
+    </section>
+
+      
+        <section class="section" id="changelog">
+          <h2>Changelog</h2>
+          <div class="prose"><p>All notable changes to <code>vdf_keyvalues</code> (<code>Blood-Libs/vdf-keyvalues</code>) will be documented in this file.</p>
+<h2 id="chg-010---2026-12-31">[0.1.0] - 2026-12-31<a class="heading-anchor" href="#chg-010---2026-12-31" aria-label="Link to section">#</a></h2>
+<h3 id="chg-added">Added<a class="heading-anchor" href="#chg-added" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Error Taxonomy, Unescaping &amp; Conditionals (<code>error.blood</code>):</strong></li><li>Zero-allocation <code>@derive(Copy, Eq, Show)</code> <code>VdfError</code> covering Text VDF syntax, depth limits (<code>MAX_DEPTH = 64</code>), escapes, conditionals, directives, UTF-8 validation, Binary VDF wire errors, and writer guards.</li><li>Zero-alloc ASCII case-insensitive comparison (<code>ascii_lower</code>, <code>slice_eq</code>, <code>slice_eq_ascii_ci</code>, <code>str_eq_ascii_ci</code>), stack-buffer unescaping (<code>unescape_len</code>, <code>unescape_into</code>, <code>unescape_to_str</code>), and zero-alloc Source Engine conditional evaluator (<code>eval_conditional</code> supporting <code>$TAG</code>, <code>!</code>, <code>&amp;&amp;</code>, <code>||</code>, and nested parentheses).</li><li><strong>Zero-Alloc VDF Text Lexer (<code>lexer.blood</code>):</strong></li><li><code>@derive(Copy)</code> <code>VdfTokenIter</code>, <code>VdfToken</code>, <code>VdfTokenKind</code>, <code>VdfSpan</code>, and <code>VdfOptions</code> (<code>default()</code>, <code>raw()</code>, <code>strict_vdf_rs()</code>).</li><li>Supports quoted &amp; unquoted strings, escapes (<code>\&quot;</code>, <code>\\</code>, <code>\n</code>, <code>\r</code>, <code>\t</code>) and literal raw mode, <code>//</code> line comments, <code>#base</code> / <code>#include</code> (with automatic raw path scanning), <code>[...]</code> conditionals, UTF-8 BOM, and trailing NUL bytes.</li><li>Zero-alloc <code>VdfSpan</code> helpers (<code>needs_unescape</code>, <code>decoded_len</code>, <code>decode_into</code>, <code>eq_bytes</code>, <code>eq_ascii_ci</code>, <code>to_str</code>).</li><li><strong>Zero-Alloc Streaming Event Cursor (<code>stream.blood</code>):</strong></li><li><code>@derive(Copy)</code> <code>VdfEventIter</code> emitting <code>Directive</code>, <code>BeginObj</code>, <code>StrPair</code>, and <code>EndObj</code> with O(1) stack state, zero heap allocations, safe <code>max_depth</code> enforcement, and optional multi-root parsing.</li><li><strong>High-Level AST (<code>ast.blood</code>):</strong></li><li><code>VdfDoc</code>, <code>VdfObj</code>, <code>VdfValue</code> (<code>Str</code> / <code>Obj</code>), <code>VdfEntry</code>, and <code>VdfDirective</code> preserving exact declaration order and duplicate keys.</li><li>Iterative parser (<code>parse</code>, <code>parse_str</code>, <code>parse_raw</code>, <code>VdfDoc.parse_with_options</code>, <code>VdfDoc.parse_filtered</code>), case-sensitive and ASCII case-insensitive lookups (<code>get_ci</code>, <code>get_ci_view</code>, <code>get_str_ci_view</code>, <code>get_obj_ci_view</code>, <code>get_all</code>, <code>get_all_ci</code>, <code>count_key_ci</code>, <code>get_path_ci_view</code>), and typed conversions (<code>as_i64</code>, <code>as_u64</code>, <code>as_f64</code>, <code>as_bool</code>).</li><li><strong>Steam Binary VDF Codec (<code>binary.blood</code>):</strong></li><li>Zero-allocation <code>@derive(Copy)</code> <code>BinaryVdfIter</code> and <code>BinaryVdfEvent</code> covering all 9 wire tags (<code>0x00</code> Map, <code>0x01</code> String, <code>0x02</code> Int32, <code>0x03</code> Float32 with exact bits, <code>0x04</code> Pointer, <code>0x05</code> WideString UTF-16LE, <code>0x06</code> Color RGBA, <code>0x07</code> Uint64, <code>0x08</code> EndMap).</li><li>UTF-16LE surrogate-aware <code>decode_wide_string</code> / <code>encode_wide_string</code> and <code>BinaryVdfWriter</code> supporting both <code>appinfo.vdf</code> single-<code>0x08</code> and <code>shortcuts.vdf</code> trailing-<code>0x08</code> formats.</li><li><strong>Canonical VDF Text Writer (<code>writer.blood</code>):</strong></li><li>Streaming <code>VdfWriter</code> (<code>WriteOptions.default()</code>, <code>WriteOptions.raw()</code>, tab or space indentation) and AST serializers (<code>to_vdf_string</code>, <code>to_vdf_string_with</code>, <code>to_vdf_bytes</code>) emitting canonical VDF text 100% readable by <code>keyvalues-parser 0.2.4</code>.</li><li><strong>Verification Suite (<code>text_tests.blood</code>, <code>binary_tests.blood</code>, <code>property_tests.blood</code>):</strong></li><li>22 VM tests covering Steam <code>libraryfolders.vdf</code>, <code>config.vdf</code>, <code>appmanifest.acf</code>, Source <code>gameinfo.txt</code>, all upstream <code>keyvalues-parser 0.2.4</code> test fixtures and fuzzer regressions, Binary VDF <code>shortcuts.vdf</code> &amp; <code>appinfo.vdf</code>, <code>@budget(max_heap_allocs: 0)</code> proofs on both <code>VdfEventIter</code> and <code>BinaryVdfIter</code>, <code>std.Tape</code> round-trip properties, and zero-trap fuzzers.</li></ul></div>
+        </section>
+
+      <section class="section" id="related">
+        <h2>Related Packages</h2>
+        <p class="section-lead">Category: Parsers &amp; Compilers. Topics: blood, blood-lang, keyvalues, parser, steam, valve, vdf, wasm32, zero-alloc, zero-unsafe.</p>
+        <div class="related-grid"><a class="pkg-card" href="../oxc-parser/"><div class="pkg-card-top"><span class="pkg-name">oxc-parser</span><span class="pkg-ver">v0.2.1</span></div><p class="pkg-desc">JS (ES2024), TypeScript, and JSX/TSX lexer, arena AST parser, ESTree JSON &amp; printer</p></a><a class="pkg-card" href="../promql/"><div class="pkg-card-top"><span class="pkg-name">promql</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Prometheus PromQL 2.x/3.x parser, typed AST, 92-function validator, prettifier, and in-memory instant evaluator</p></a><a class="pkg-card" href="../html5/"><div class="pkg-card-top"><span class="pkg-name">html5</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">WHATWG HTML5 tokenizer, tree builder, DOM arena, serializer, and CSS selector matcher</p></a><a class="pkg-card" href="../biblatex/"><div class="pkg-card-top"><span class="pkg-name">biblatex</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">BibTeX and BibLaTeX parser, macro expander, LaTeX-to-Unicode accent decoder, author parser, and formatter</p></a><a class="pkg-card" href="../dockerfile/"><div class="pkg-card-top"><span class="pkg-name">dockerfile</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Dockerfile/Containerfile parser, AST, heredocs, parser directives, multi-stage build graph, ARG expansion, and linter</p></a><a class="pkg-card" href="../orgize/"><div class="pkg-card-top"><span class="pkg-name">orgize</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Emacs Org-mode AST parser (headlines, TODO/tags, timestamps, drawers, tables, babel blocks) with HTML and JSON exporters</p></a></div>
+        <nav class="pager" aria-label="Adjacent packages"><a href="../squashfs/"><span class="pager-dir">Previous package</span><span class="pager-name">squashfs</span></a><a class="next" href="../win-evtx/"><span class="pager-dir">Next package</span><span class="pager-name">win-evtx</span></a></nav>
+      </section>
+    </div>
+    
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Blood-Libs</strong>: pure Blood (<span class="mono">caps: []</span>, 0 unsafe, freestanding <span class="mono">wasm32-unknown-unknown</span>) libraries.
+        <br>Updated 2027-01-01. Package license: MIT.
+      </div>
+      <div class="footer-links">
+        <a href="../">Catalog</a>
+        <a href="../benchmarks/" >Benchmarks</a>
+        <a href="./llms.txt">llms.txt</a>
+        <a href="https://github.com/Blood-Libs" rel="noopener">GitHub Org</a>
+      </div>
+    </div>
+  </footer>
+  <script src="./app.js" defer></script>
+</body>
+</html>
